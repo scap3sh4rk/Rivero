@@ -215,9 +215,12 @@ class AccountDetailScreen extends ConsumerWidget {
                           '${money(payer.balanceMinorUnits)}'
                           '${afford == null
                               ? ''
+                              : afford.owed == 0
+                              ? ' · no bill due now'
                               : afford.canPay
-                              ? ' · enough for the bill'
-                              : ' · ${money(afford.shortBy)} short'}',
+                              ? ' · enough for the ${money(afford.owed)} bill'
+                              : ' · ${money(afford.shortBy)} short for the '
+                                    '${money(afford.owed)} bill'}',
                           key: const ValueKey('card-payer'),
                           style: RiveroTypography.bodySmall.copyWith(
                             color: afford?.canPay ?? true
