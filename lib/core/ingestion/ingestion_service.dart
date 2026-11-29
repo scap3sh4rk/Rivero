@@ -610,7 +610,7 @@ class IngestionService {
       timestamp: parsed.timestamp,
       window: const Duration(days: 7),
     );
-    return planPaid
+    final planMatch = planPaid
         .where(
           (t) =>
               t.id.startsWith('txn-manual-') &&
@@ -618,6 +618,74 @@ class IngestionService {
               t.allocationBucketId != null &&
               t.physicalAccountId == accountId &&
               t.referenceNumber == null,
+        )
+        .firstOrNull;
+    if (planMatch != null) return planMatch;
+
+    // A card bill the user marked paid (Mark bill paid): the bank's or the
+    // card's message for it can arrive days later, and is that payment.
+    return await _markedPaidCardBill(parsed, accountId, signedAmount);
+  }
+
+  /// The card-bill payment recorded with Mark bill paid that a captured
+  /// card-bill message of [signedAmount] is about, if any (within 7 days):
+  /// * a debit from [accountId]: the bank side it took out of that account,
+  ///   or a card-only entry ("it already left my account");
+  /// * a credit on a card: the card side.
+  Future<LedgerTransaction?> _markedPaidCardBill(
+    ParsedTransaction parsed,
+    String accountId,
+    int signedAmount,
+  ) async {
+    if (parsed.suggestedTransactionType !=
+        TransactionType.creditCardSettlement) {
+      return null;
+    }
+    final since = parsed.timestamp.subtract(const Duration(days: 7));
+    final until = parsed.timestamp.add(const Duration(days: 7));
+    final recent =
+        await (database.select(database.transactions)..where(
+              (t) =>
+                  t.transactionType.equals(
+                    TransactionType.creditCardSettlement.name,
+                  ) &
+                  t.transactionTimestamp.isBetweenValues(since, until),
+            ))
+            .get();
+    bool marked(LedgerTransaction t) =>
+        t.transactionState != TransactionState.ignored &&
+        t.referenceNumber == null &&
+        (t.id.startsWith('txn-cardbill-') ||
+            t.id.startsWith('cc-txn-cardbill-') ||
+            // A recorded payment turned into the bill: its card side.
+            (t.id.startsWith('cc-') && t.amountMinorUnits > 0));
+    if (signedAmount < 0) {
+      return recent
+              .where(
+                (t) =>
+                    marked(t) &&
+                    t.id.startsWith('txn-cardbill-') &&
+                    t.physicalAccountId == accountId &&
+                    t.amountMinorUnits == signedAmount,
+              )
+              .firstOrNull ??
+          // Only the card side was recorded: the money had already left.
+          recent
+              .where(
+                (t) =>
+                    marked(t) &&
+                    t.id.startsWith('cc-txn-cardbill-') &&
+                    t.linkedTransactionId == null &&
+                    t.amountMinorUnits == -signedAmount,
+              )
+              .firstOrNull;
+    }
+    return recent
+        .where(
+          (t) =>
+              marked(t) &&
+              t.physicalAccountId == accountId &&
+              t.amountMinorUnits == signedAmount,
         )
         .firstOrNull;
   }

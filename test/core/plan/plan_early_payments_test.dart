@@ -87,4 +87,70 @@ void main() {
     final exp = (await db.accountsDao.getBucketById('exp'))!;
     expect(exp.spentMinorUnits, 0);
   });
+
+  for (final (paidByHand, planMoves) in [(1000000, 0), (400000, 600000)]) {
+    test('a category the plan moves: paid ${paidByHand ~/ 100} by hand early, '
+        'the plan moves ${planMoves ~/ 100}', () async {
+      final db = RiveroDatabase.memory();
+      addTearDown(db.close);
+      final at = DateTime(2026, 11);
+      for (final (id, mask) in [('salary', '1111'), ('mf', '2222')]) {
+        await db.accountsDao.upsertPhysicalAccount(
+          PhysicalAccountsCompanion(
+            id: Value(id),
+            name: Value(id),
+            institution: const Value('Bank'),
+            accountMask: Value(mask),
+            balanceMinorUnits: const Value(0),
+            createdAt: Value(at),
+            updatedAt: Value(at),
+          ),
+        );
+      }
+      await db.accountsDao.upsertBucket(
+        AllocationBucketsCompanion(
+          id: const Value('inv'),
+          name: const Value('Mutual funds'),
+          role: const Value(AccountRole.investment),
+          allocatedMinorUnits: const Value(1000000),
+          linkedPhysicalAccountId: const Value('mf'),
+          createdAt: Value(at),
+          updatedAt: Value(at),
+        ),
+      );
+      final ledger = LedgerService(db);
+      final salary = await ledger.recordManual(
+        accountId: 'salary',
+        amountMinorUnits: 5000000,
+        type: TransactionType.income,
+        merchant: 'ACME salary',
+        category: 'Income',
+        at: DateTime(2026, 11, 28, 9),
+      );
+      await ledger.recordManual(
+        accountId: 'salary',
+        amountMinorUnits: -paidByHand,
+        type: TransactionType.planTransfer,
+        merchant: 'SIP',
+        category: 'Mutual funds',
+        bucketId: 'inv',
+        at: DateTime(2026, 11, 28, 18),
+      );
+      await SalaryPlanService(db).apply(
+        salary: 5000000,
+        allocations: {'inv': 1000000},
+        salaryTransactionId: salary,
+        cycleStart: DateTime(2026, 12),
+        moveMoney: true,
+      );
+      final bal = (await db.accountsDao.getPhysicalAccountById('salary'))!
+          .balanceMinorUnits;
+      expect(bal, 5000000 - paidByHand - planMoves); // never moved twice
+      final mf = (await db.accountsDao.getPhysicalAccountById('mf'))!
+          .balanceMinorUnits;
+      expect(mf, planMoves);
+      final inv = (await db.accountsDao.getBucketById('inv'))!;
+      expect(inv.spentMinorUnits, 1000000); // paid once, in full
+    });
+  }
 }

@@ -86,6 +86,10 @@ abstract final class SettingKeys {
   /// Rivero was set up: Apply never moves it again.
   static const planMovedOutside = 'plan_moved_outside_cycle';
 
+  /// How many messages Android had hidden from Rivero when the user last
+  /// put the "couldn't be read" note on Home away, and when ("count|ISO").
+  static const hiddenSeen = 'hidden_messages_seen';
+
   /// '0' = never look for app updates by itself (Settings > About).
   static const updateAuto = 'update_auto';
 

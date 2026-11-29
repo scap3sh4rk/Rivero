@@ -199,16 +199,31 @@ class SalaryPlanService {
         );
         if (salary != null) {
           final fresh = await db.accountsDao.getAllBuckets();
-          final moves = transfers.movesFor(
-            allocations: allocations,
-            buckets: fresh,
-            salary: salary,
-            spending: PlanTransferService.spendingAccountOf(
-              fresh,
-              accounts,
-              salary,
-            ),
-          );
+          // Already paid toward a category since the salary came (sent by
+          // hand to the SIP, say): the plan moves only what is left.
+          int left(PlannedMove m) => m.role == AccountRole.expense
+              ? m.amount
+              : m.amount - (paidEarly[m.bucketId] ?? 0);
+          final moves = [
+            for (final m in transfers.movesFor(
+              allocations: allocations,
+              buckets: fresh,
+              salary: salary,
+              spending: PlanTransferService.spendingAccountOf(
+                fresh,
+                accounts,
+                salary,
+              ),
+            ))
+              if (left(m) > 0)
+                PlannedMove(
+                  bucketId: m.bucketId,
+                  name: m.name,
+                  role: m.role,
+                  amount: left(m),
+                  toAccountId: m.toAccountId,
+                ),
+          ];
           if (skipMoves) {
             // Set up mid-month: the money moved before Rivero knew, and the
             // balances entered already show it. Record it as done, move

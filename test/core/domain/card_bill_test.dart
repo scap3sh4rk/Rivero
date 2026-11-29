@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/domain/card_cycle.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
+import 'package:rivero/core/ledger/ledger_service.dart';
 import 'package:rivero/core/reminders/reminder_planner.dart';
 
 import '../../test_helper.dart';
@@ -150,6 +151,36 @@ void main() {
         now: DateTime(2026, 12, 7, 20),
       );
       expect(plan.where((r) => r.id.startsWith('card-')), isEmpty);
+    },
+  );
+
+  test(
+    "the statement's amount: the bill follows it, less what was paid",
+    () async {
+      // Rivero's own figure is off (a fee it never saw): the statement of
+      // 21 Nov says ₹4,500. Since then: ₹1,000 paid, and the setUp's spends
+      // (₹3,000 on 21 Nov, ₹1,000 on 25 Nov) go on the next bill.
+      await db.transactionsDao.insertTransaction(
+        TransactionsCompanion(
+          id: const Value('paid'),
+          physicalAccountId: const Value('card'),
+          amountMinorUnits: const Value(100000),
+          transactionType: const Value(TransactionType.creditCardSettlement),
+          transactionState: const Value(TransactionState.confirmed),
+          merchant: const Value('Card bill paid'),
+          category: const Value('Card bill'),
+          transactionTimestamp: Value(DateTime(2026, 11, 24)),
+          createdAt: Value(DateTime(2026, 11, 24)),
+        ),
+      );
+      await LedgerService(db)
+          .setStatementAmount('card', 450000, now: DateTime(2026, 11, 26));
+      final card = (await db.accountsDao.getPhysicalAccountById('card'))!;
+      // Owes: ₹4,500 − ₹1,000 paid + ₹4,000 spent since = ₹7,500.
+      expect(card.balanceMinorUnits, -750000);
+      final b = await billOn(DateTime(2026, 11, 26));
+      expect(b.due, 350000); // the statement less what was paid
+      expect(b.nextBill, 400000);
     },
   );
 }
