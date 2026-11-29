@@ -116,11 +116,13 @@ class _CaptureLogScreenState extends ConsumerState<CaptureLogScreen> {
           ? ', last at ${DateFormat('d MMM, h:mm a').format(DateTime.fromMillisecondsSinceEpoch(hiddenTime))}'
           : '';
       lines.add(
-        'Android hid the text of $hidden bank or payment '
-        '${hidden == 1 ? 'message' : 'messages'} from '
-        'Rivero$at (newer Android versions hide messages they think are '
-        'sensitive). Rivero cannot read the amount of those: each waits on '
-        'Home under bank messages to check, so you can add it from there.',
+        'Android hid the text of $hidden '
+        '${hidden == 1 ? 'message' : 'messages'} from your bank, SMS or '
+        'UPI apps$at: Rivero only saw "Sensitive notification content '
+        'hidden" (newer Android versions do this for one-time passwords '
+        'and, on many phones, bank messages). Those payments were not '
+        'captured; log them on Log. See Home for how to allow Rivero to '
+        'read them.',
       );
     }
     // Is the listener still connected (it can drop after an update)?

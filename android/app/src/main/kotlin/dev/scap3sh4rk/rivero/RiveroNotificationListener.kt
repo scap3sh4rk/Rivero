@@ -86,22 +86,28 @@ class RiveroNotificationListener : NotificationListenerService() {
     ) {
         // Titles often carry the amount in payment apps ("Paid ₹500 to X").
         val searchable = "${title ?: ""} ${body ?: ""}"
-        // Android 15+ hides messages it thinks are sensitive (bank SMS among
-        // them) from apps like Rivero: only a fixed "content hidden" text
-        // arrives. From a bank or payment app it is still a payment that
-        // happened, so it waits under "bank messages to check" to be added.
+        // Android 15+ hides messages it thinks are sensitive (one-time
+        // passwords, and on many phones bank SMS) from apps like Rivero: only
+        // a fixed "content hidden" text arrives, with nothing to read and no
+        // way to tell a payment from an OTP. It is only counted, so the app
+        // can explain it once (and how to allow Rivero to read them);
+        // queueing it would mean a pop-up for every OTP.
         val hidden = known && body != null && isHiddenByAndroid(body)
+        if (hidden) {
+            Diagnostics.note(this, sbn.packageName, "hidden")
+            return
+        }
         // Any other app (a bank's own app, a wallet, a card app Rivero does
         // not list): kept only when it reads like a real transaction, and
         // nothing about it is recorded otherwise.
         if (!known && (body == null || !looksLikeTransaction(searchable))) return
-        if (body == null || (!hidden && !MONEY.containsMatchIn(searchable))) {
+        if (body == null || !MONEY.containsMatchIn(searchable)) {
             // Seen from an allowed app but not about money (chat, OTP-only,
             // or text the phone hid): counted so the user can see it.
             Diagnostics.note(this, sbn.packageName, if (body.isNullOrBlank()) "no text" else "no money")
             return
         }
-        Diagnostics.note(this, sbn.packageName, if (hidden) "hidden" else "queued")
+        Diagnostics.note(this, sbn.packageName, "queued")
 
         synchronized(LOCK) {
             val queue = CaptureQueue.read(this)

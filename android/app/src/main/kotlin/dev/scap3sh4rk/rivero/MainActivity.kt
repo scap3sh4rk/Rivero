@@ -159,6 +159,9 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 // UPI apps installed on this phone: apps that can open upi://pay.
                 "upiApps" -> result.success(installedUpiApps())
+                // May Rivero read notifications Android thinks are sensitive
+                // (Android 15+)? "allowed", "hidden" or "unknown".
+                "sensitiveAccess" -> result.success(sensitiveAccess())
                 // The installed build number (Android version code).
                 "appBuild" -> {
                     val info = packageManager.getPackageInfo(packageName, 0)
@@ -199,6 +202,26 @@ class MainActivity : FlutterFragmentActivity() {
                 )
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /** Android 15+ hides sensitive notification text from apps unless this
+     *  app op is allowed (it can only be granted from a computer, with adb).
+     *  Older Android versions do not hide it. */
+    private fun sensitiveAccess(): String {
+        if (Build.VERSION.SDK_INT < 35) return "allowed"
+        return try {
+            val ops = getSystemService(android.app.AppOpsManager::class.java)
+            when (ops.unsafeCheckOpNoThrow(
+                "android:receive_sensitive_notifications",
+                applicationInfo.uid,
+                packageName,
+            )) {
+                android.app.AppOpsManager.MODE_ALLOWED -> "allowed"
+                else -> "hidden"
+            }
+        } catch (_: Exception) {
+            "unknown"
         }
     }
 

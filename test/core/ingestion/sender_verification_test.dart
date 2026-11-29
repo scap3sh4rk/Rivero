@@ -84,8 +84,9 @@ void main() {
     },
   );
 
-  test('a message Android hid waits under bank messages to check', () async {
-    // Android 15+ gives apps like Rivero this text instead of the SMS.
+  test("Android's hidden-text placeholder is never listed to check", () async {
+    // Android 15+ gives apps this text instead of the SMS (OTPs too): there
+    // is nothing to read or add, so it is not offered as a bank message.
     await IngestionService(database: db).processNotification(
       RawNotification(
         id: 'hidden:1',
@@ -97,7 +98,7 @@ void main() {
       ),
     );
     final waiting = await db.ingestionLogsDao.watchUnreadable().first;
-    expect(waiting.map((l) => l.id), contains('hidden:1'));
+    expect(waiting.map((l) => l.id), isNot(contains('hidden:1')));
     expect(
       (await db.accountsDao.getPhysicalAccountById('sbi'))!.balanceMinorUnits,
       1500000,

@@ -143,6 +143,19 @@ class NotificationBridge {
     }
   }
 
+  /// Whether Android lets Rivero read notifications it thinks are sensitive
+  /// (bank SMS on many phones, Android 15+): "allowed", "hidden" or
+  /// "unknown" ("allowed" off Android, where nothing is hidden).
+  static Future<String> sensitiveAccess() async {
+    if (!supported) return 'allowed';
+    try {
+      return await _channel.invokeMethod<String>('sensitiveAccess') ??
+          'unknown';
+    } on MissingPluginException {
+      return 'allowed';
+    }
+  }
+
   /// The installed build number (Android version code), or null off Android.
   static Future<int?> appBuild() async {
     if (!supported) return null;
