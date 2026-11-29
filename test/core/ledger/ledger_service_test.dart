@@ -241,6 +241,58 @@ void main() {
     },
   );
 
+  group('marking a card bill paid', () {
+    Future<void> owe(int paise) =>
+        db.accountsDao.updateAccountBalance('card', -paise);
+
+    test('a payment already recorded becomes the bill payment', () async {
+      await db.accountsDao.updateAccountBalance('bank', 1000000);
+      await owe(510800);
+      // Captured as an ordinary spend: ₹5,108 to the card's bank.
+      await txn('upi', 'bank', -510800, TransactionType.expense);
+      await ledger.confirm('upi');
+      expect(await spent(), 510800);
+
+      await ledger.payCardBill(
+        cardId: 'card',
+        amountMinorUnits: 510800,
+        existingPaymentId: 'upi',
+      );
+      expect(await balance('card'), 0); // the card owes nothing now
+      expect(await balance('bank'), 1000000 - 510800); // moved only once
+      final upi = (await db.transactionsDao.getTransactionById('upi'))!;
+      expect(upi.transactionType, TransactionType.creditCardSettlement);
+      expect(upi.isInternalTransfer, isTrue);
+      // Paying the card counts like a captured card-bill payment.
+      expect(await spent(), 510800);
+
+      // Deleting it puts everything back as it was before the payment.
+      await ledger.removeWithPlanPartner('upi');
+      expect(await balance('card'), -510800);
+      expect(await balance('bank'), 1000000);
+    });
+
+    test('paid from an account now: both sides move', () async {
+      await db.accountsDao.updateAccountBalance('bank', 1000000);
+      await owe(300000);
+      await ledger.payCardBill(
+        cardId: 'card',
+        amountMinorUnits: 300000,
+        fromAccountId: 'bank',
+      );
+      expect(await balance('card'), 0);
+      expect(await balance('bank'), 700000);
+    });
+
+    test('already out of the account: only the card drops', () async {
+      await db.accountsDao.updateAccountBalance('bank', 1000000);
+      await owe(300000);
+      await ledger.payCardBill(cardId: 'card', amountMinorUnits: 300000);
+      expect(await balance('card'), 0);
+      expect(await balance('bank'), 1000000);
+    });
+  });
+
   test('deleting a confirmed expense gives back balance and budget', () async {
     await db.accountsDao.updateAccountBalance('bank', 100000);
     await txn('e', 'bank', -50000, TransactionType.expense);

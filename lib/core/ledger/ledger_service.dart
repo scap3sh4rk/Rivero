@@ -397,6 +397,106 @@ class LedgerService {
     await _markCategoryPaid(now, sign: 1);
   });
 
+  /// Records that card [cardId]'s bill was paid ([amountMinorUnits]), the
+  /// same way a captured card-bill payment is (two linked entries, never
+  /// spending twice):
+  /// * [existingPaymentId]: a payment already recorded (captured or typed
+  ///   in) was this bill; it becomes the bank side, and stops counting as
+  ///   everyday spending;
+  /// * else [fromAccountId]: taken out of that account now;
+  /// * else: only what the card owes drops (the bank balance already shows
+  ///   the payment).
+  /// Deleting either side later removes both.
+  Future<void> payCardBill({
+    required String cardId,
+    required int amountMinorUnits,
+    String? existingPaymentId,
+    String? fromAccountId,
+    DateTime? at,
+  }) => db.transaction(() async {
+    final card = await db.accountsDao.getPhysicalAccountById(cardId);
+    if (card == null || !card.isLiability) {
+      throw ArgumentError.value(cardId, 'cardId', 'not a card');
+    }
+    if (amountMinorUnits <= 0 || amountMinorUnits > maxAmountMinorUnits) {
+      throw ArgumentError.value(amountMinorUnits, 'amountMinorUnits');
+    }
+    final now = DateTime.now();
+    var when = at ?? now;
+    String? bankId;
+    if (existingPaymentId != null) {
+      final t = await db.transactionsDao.getTransactionById(existingPaymentId);
+      if (t == null ||
+          !canEdit(t) ||
+          t.amountMinorUnits >= 0 ||
+          (t.transactionState != TransactionState.confirmed &&
+              t.transactionState != TransactionState.reconciled)) {
+        throw StateError('That payment cannot be the card bill');
+      }
+      // It already moved the balance; only its budget effect changes.
+      final spend = await _budgetSpend(t);
+      final bucket = t.allocationBucketId ?? await _defaultExpenseBucketId();
+      if (spend != 0 && bucket != null) {
+        await db.accountsDao.recordBucketSpend(bucket, -spend);
+      }
+      await _markCategoryPaid(t, sign: -1);
+      bankId = t.id;
+      when = t.transactionTimestamp;
+      await (db.update(db.transactions)..where((x) => x.id.equals(t.id))).write(
+        TransactionsCompanion(
+          transactionType: const Value(TransactionType.creditCardSettlement),
+          allocationBucketId: const Value(null),
+          category: const Value('Card bill'),
+          isInternalTransfer: const Value(true),
+          linkedTransactionId: Value('cc-${t.id}'),
+        ),
+      );
+      final now2 = (await db.transactionsDao.getTransactionById(t.id))!;
+      final settle = await _budgetSpend(now2);
+      if (settle != 0 && bucket != null) {
+        await db.accountsDao.recordBucketSpend(bucket, settle);
+      }
+    } else if (fromAccountId != null) {
+      bankId = 'txn-cardbill-${now.microsecondsSinceEpoch}';
+      await db.transactionsDao.insertTransaction(
+        TransactionsCompanion(
+          id: Value(bankId),
+          physicalAccountId: Value(fromAccountId),
+          amountMinorUnits: Value(-amountMinorUnits),
+          transactionType: const Value(TransactionType.creditCardSettlement),
+          transactionState: const Value(TransactionState.confirmed),
+          merchant: Value('${card.name} bill'),
+          category: const Value('Card bill'),
+          transactionTimestamp: Value(when),
+          createdAt: Value(now),
+          isInternalTransfer: const Value(true),
+          linkedTransactionId: Value('cc-$bankId'),
+        ),
+      );
+      await applyEffects(
+        (await db.transactionsDao.getTransactionById(bankId))!,
+      );
+    }
+    final cardLeg =
+        'cc-${bankId ?? 'txn-cardbill-${now.microsecondsSinceEpoch}'}';
+    await db.transactionsDao.insertTransaction(
+      TransactionsCompanion(
+        id: Value(cardLeg),
+        physicalAccountId: Value(cardId),
+        amountMinorUnits: Value(amountMinorUnits),
+        transactionType: const Value(TransactionType.creditCardSettlement),
+        transactionState: const Value(TransactionState.confirmed),
+        merchant: const Value('Card bill paid'),
+        category: const Value('Card bill'),
+        transactionTimestamp: Value(when),
+        createdAt: Value(now),
+        isInternalTransfer: Value(bankId != null),
+        linkedTransactionId: Value(bankId),
+      ),
+    );
+    await applyEffects((await db.transactionsDao.getTransactionById(cardLeg))!);
+  });
+
   /// Ids of entries Rivero creates in pairs (plan moves, card-bill legs,
   /// the cash side of an ATM withdrawal).
   static bool _pairedByApp(String id) =>

@@ -463,4 +463,68 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
   });
+
+  testWidgets('a paid card bill is marked paid from the card page', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final mem = RiveroDatabase.memory();
+    addTearDown(mem.close);
+    final now = DateTime.now();
+    final at = DateTime(now.year, now.month - 1);
+    await tester.runAsync(() async {
+      Future<void> acc(String id, int bal, {bool card = false}) =>
+          mem.accountsDao.upsertPhysicalAccount(
+            PhysicalAccountsCompanion(
+              id: Value(id),
+              name: Value(id),
+              institution: const Value('Slice'),
+              accountMask: Value(card ? '9167' : '1111'),
+              balanceMinorUnits: Value(bal),
+              isLiability: Value(card),
+              creditLimitMinorUnits: Value(card ? 5800000 : 0),
+              statementDay: Value(card ? 1 : null),
+              paymentDueDay: Value(card ? 20 : null),
+              billsPaidFromAccountId: Value(card ? 'Savings' : null),
+              createdAt: Value(at),
+              updatedAt: Value(at),
+            ),
+          );
+      await acc('Savings', 1000000);
+      await acc('Card', -300000, card: true);
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [databaseProvider.overrideWithValue(mem)],
+        child: const MaterialApp(home: AccountDetailScreen(accountId: 'Card')),
+      ),
+    );
+    Future<void> settle() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('mark-bill-paid')));
+    await settle();
+    // Paid from the card's paying account (the first choice here).
+    await tester.tap(find.byKey(const ValueKey('bill-paid-save')));
+    await settle();
+    await settle();
+    Future<int> bal(String id) async => (await tester.runAsync(
+      () => mem.accountsDao.getPhysicalAccountById(id),
+    ))!.balanceMinorUnits;
+    expect(await bal('Card'), 0);
+    expect(await bal('Savings'), 700000);
+    expect(find.byKey(const ValueKey('mark-bill-paid')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 50));
+  });
 }
