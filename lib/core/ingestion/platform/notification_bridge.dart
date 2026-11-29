@@ -143,6 +143,31 @@ class NotificationBridge {
     }
   }
 
+  /// The installed build number (Android version code), or null off Android.
+  static Future<int?> appBuild() async {
+    if (!supported) return null;
+    try {
+      return await _channel.invokeMethod<int>('appBuild');
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Opens Android's installer on downloaded update [path] (in the app's
+  /// cache/updates): "started", "permission" (allow installs from Rivero
+  /// first; Android's settings page for that is opened) or "missing".
+  static Future<String> installApk(String path) async {
+    if (!supported) return 'missing';
+    try {
+      return await _channel.invokeMethod<String>('installApk', {
+            'path': path,
+          }) ??
+          'missing';
+    } on MissingPluginException {
+      return 'missing';
+    }
+  }
+
   /// The installed version ("1.2.5 (19)"), or null off Android.
   static Future<String?> appVersion() async {
     if (!supported) return null;

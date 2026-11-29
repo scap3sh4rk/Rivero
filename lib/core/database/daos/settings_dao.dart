@@ -85,6 +85,16 @@ abstract final class SettingKeys {
   /// Cycle (yyyy-mm-dd of its start) whose plan money already moved before
   /// Rivero was set up: Apply never moves it again.
   static const planMovedOutside = 'plan_moved_outside_cycle';
+
+  /// '0' = never look for app updates by itself (Settings > About).
+  static const updateAuto = 'update_auto';
+
+  /// When updates were last looked for (ISO time), at most once a day.
+  static const updateLastCheck = 'update_last_check';
+
+  /// Build number of an update the user put off ("Later"): not offered on
+  /// Home again until a newer one comes out.
+  static const updateDismissed = 'update_dismissed';
 }
 
 @DriftAccessor(tables: [AppSettings])

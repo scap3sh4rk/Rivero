@@ -1,9 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rivero/core/database/daos/settings_dao.dart';
 import 'package:rivero/core/ingestion/platform/notification_bridge.dart';
+import 'package:rivero/core/providers/app_providers.dart';
+import 'package:rivero/core/update/update_checker.dart';
 import 'package:rivero/design_system/rivero_tokens.dart';
 import 'package:rivero/design_system/widgets/rivero_app_bar.dart';
+import 'package:rivero/features/update/update_flow.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const _site = 'https://scap3sh4rk.github.io/Rivero';
@@ -31,7 +36,7 @@ void registerFontLicenses() {
 }
 
 /// Settings > About: version, what changed, privacy, help and licences.
-class AboutScreen extends StatefulWidget {
+class AboutScreen extends ConsumerStatefulWidget {
   const AboutScreen({super.key});
 
   static Future<void> open(BuildContext context) =>
@@ -39,11 +44,18 @@ class AboutScreen extends StatefulWidget {
           .push(MaterialPageRoute<void>(builder: (_) => const AboutScreen()));
 
   @override
-  State<AboutScreen> createState() => _AboutScreenState();
+  ConsumerState<AboutScreen> createState() => _AboutScreenState();
 }
 
-class _AboutScreenState extends State<AboutScreen> {
+class _AboutScreenState extends ConsumerState<AboutScreen> {
   String? _version;
+
+  /// What the last "Check for updates" found, in words.
+  String? _updateStatus;
+  bool _checking = false;
+
+  /// Look for updates by itself (once a day).
+  bool _auto = true;
 
   @override
   void initState() {
@@ -51,6 +63,36 @@ class _AboutScreenState extends State<AboutScreen> {
     NotificationBridge.appVersion().then((v) {
       if (mounted) setState(() => _version = v);
     });
+    if (NotificationBridge.supported) {
+      ref.read(databaseProvider).settingsDao.get(SettingKeys.updateAuto).then((
+        v,
+      ) {
+        if (mounted) setState(() => _auto = v != '0');
+      });
+    }
+  }
+
+  Future<void> _checkForUpdate() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _updateStatus = 'Looking on GitHub…';
+    });
+    try {
+      final build = await NotificationBridge.appBuild() ?? 0;
+      final update = await const UpdateChecker().check(build);
+      if (!mounted) return;
+      setState(() {
+        _updateStatus = update == null
+            ? 'You have the latest version'
+            : 'Rivero ${update.version} is available';
+      });
+      if (update != null) await offerUpdate(context, update);
+    } on UpdateException catch (e) {
+      if (mounted) setState(() => _updateStatus = e.message);
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   Future<void> _open(String url) async {
@@ -119,6 +161,43 @@ class _AboutScreenState extends State<AboutScreen> {
               ),
             ),
           const SizedBox(height: RiveroSpacing.xl),
+          if (NotificationBridge.supported) ...[
+            _row(
+              Icons.system_update_rounded,
+              'Check for updates',
+              _updateStatus ??
+                  'Downloads from GitHub and installs, if you agree',
+              _checkForUpdate,
+              key: const ValueKey('about-check-update'),
+            ),
+            SwitchListTile(
+              key: const ValueKey('about-auto-update'),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: RiveroSpacing.xl,
+              ),
+              secondary: Icon(
+                Icons.update_rounded,
+                color: RiveroColors.textSecondary,
+              ),
+              title: Text(
+                'Look for updates by itself',
+                style: RiveroTypography.titleMedium,
+              ),
+              subtitle: Text(
+                'Once a day; a new version is offered on Home, never '
+                'installed without asking',
+                style: RiveroTypography.bodySmall,
+              ),
+              value: _auto,
+              onChanged: (on) {
+                setState(() => _auto = on);
+                ref
+                    .read(databaseProvider)
+                    .settingsDao
+                    .set(SettingKeys.updateAuto, on ? '1' : '0');
+              },
+            ),
+          ],
           _row(
             Icons.new_releases_outlined,
             "What's new",

@@ -14,6 +14,7 @@ import 'package:rivero/features/home/widgets/review_inbox.dart';
 import 'package:rivero/features/home/widgets/safe_to_spend_hero_card.dart';
 import 'package:rivero/features/home/widgets/salary_prompt.dart';
 import 'package:rivero/features/home/widgets/simulate_sms_sheet.dart';
+import 'package:rivero/features/update/update_flow.dart';
 
 /// Home: one hero number and, only when needed, the triage inbox.
 /// Accounts, budgets and history live on their own pages (no repeated data).
@@ -68,6 +69,7 @@ class HomeScreen extends ConsumerWidget {
                 .fadeIn(duration: 350.ms)
                 .slideY(begin: 0.06, curve: Curves.easeOutCubic),
             const SizedBox(height: RiveroSpacing.huge),
+            const UpdateCard(),
             const GetStartedCard(),
             const CaptureHintCard(),
             const BackupReminderCard(),

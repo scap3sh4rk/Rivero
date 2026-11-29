@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Re-arm reminders (card bills, autopay) after the phone restarts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- In-app updates from GitHub Releases: hands the downloaded APK to
+         Android's installer, which asks the user and checks the signature. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
         android:label="Rivero"
         android:allowBackup="false"
@@ -45,6 +48,17 @@
             android:theme="@style/QuickAddTheme"
             android:windowSoftInputMode="adjustResize"/>
         <receiver android:name=".ReminderReceiver" android:exported="false"/>
+        <!-- Shares only the downloaded update (cache/updates) with the
+             installer, read-only, for that one install. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
         <!-- Home-screen widget: Safe to spend per day and a Log button. -->
         <receiver android:name=".RiveroWidget" android:exported="false">
             <intent-filter>
