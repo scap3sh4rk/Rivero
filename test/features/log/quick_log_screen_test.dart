@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/database/database_seeder.dart';
+import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/plan/salary_plan_service.dart';
 import 'package:rivero/core/providers/app_providers.dart';
 import 'package:rivero/core/utils/amount_parser.dart';
@@ -292,6 +293,43 @@ void main() {
           .selected,
       isTrue,
     );
+    await finish(tester);
+  });
+
+  testWidgets('a payment logged to a plan category counts toward it', (
+    tester,
+  ) async {
+    await pumpLog(tester);
+    Future<int> spent(String id) async =>
+        (await tester.runAsync(() => db.accountsDao.getBucketById(id)))!
+            .spentMinorUnits;
+    final everyday = await spent('bucket-expense');
+    final saved = await spent('bucket-savings');
+    for (final k in ['key-5', 'key-0', 'key-0']) {
+      await press(tester, k);
+    }
+    final chip = find.byKey(const ValueKey('plan-category-bucket-savings'));
+    // The plan's categories come after the spending ones: scroll the row.
+    await tester.scrollUntilVisible(
+      chip,
+      200,
+      scrollable: find
+          .ancestor(
+            of: find.byKey(const ValueKey('new-category')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pump();
+    await tester.tap(chip);
+    await tester.pump();
+    await saveAndSettle(tester);
+    final t = (await tester.runAsync(() => db.select(db.transactions).get()))!
+        .firstWhere((t) => t.amountMinorUnits == -50000);
+    expect(t.transactionType, TransactionType.planTransfer);
+    expect(t.allocationBucketId, 'bucket-savings');
+    expect(await spent('bucket-savings'), saved + 50000);
+    expect(await spent('bucket-expense'), everyday); // not everyday spending
     await finish(tester);
   });
 }

@@ -319,6 +319,84 @@ class LedgerService {
     await _markCategoryPaid(now, sign: 1);
   });
 
+  /// Whether [t] can be filed under a plan category (rent, family...): a
+  /// payment out that [canEdit] allows.
+  static bool canFileUnderPlan(LedgerTransaction t) =>
+      canEdit(t) && t.amountMinorUnits < 0;
+
+  /// Files payment [transactionId] under plan category [bucketId] (money
+  /// sent to family, rent paid...): it then counts toward that category,
+  /// even in part, and never against everyday spending. Null files it back
+  /// as everyday spending. If it already counted, the old effects are undone
+  /// and the new ones applied; the balance does not change (same amount).
+  Future<void> setPlanCategory(
+    String transactionId,
+    String? bucketId,
+  ) => db.transaction(() async {
+    final t = await db.transactionsDao.getTransactionById(transactionId);
+    if (t == null) return;
+    if (!canFileUnderPlan(t)) {
+      throw StateError('Only a payment out can be filed under the plan');
+    }
+    final bucket = bucketId == null
+        ? null
+        : await db.accountsDao.getBucketById(bucketId);
+    if (bucketId != null &&
+        (bucket == null || bucket.role == AccountRole.expense)) {
+      throw ArgumentError.value(bucketId, 'bucketId', 'not a plan category');
+    }
+    final isPlan = t.transactionType == TransactionType.planTransfer;
+    if (bucket == null ? !isPlan : isPlan && t.allocationBucketId == bucketId) {
+      return;
+    }
+    final applied =
+        t.transactionState == TransactionState.confirmed ||
+        t.transactionState == TransactionState.reconciled;
+    if (applied) {
+      final spend = await _budgetSpend(t);
+      final from = t.allocationBucketId ?? await _defaultExpenseBucketId();
+      if (spend != 0 && from != null) {
+        await db.accountsDao.recordBucketSpend(from, -spend);
+      }
+      await _markCategoryPaid(t, sign: -1);
+    }
+    final account = await db.accountsDao.getPhysicalAccountById(
+      t.physicalAccountId,
+    );
+    final old = t.allocationBucketId == null
+        ? null
+        : await db.accountsDao.getBucketById(t.allocationBucketId!);
+    await (db.update(
+      db.transactions,
+    )..where((x) => x.id.equals(transactionId))).write(
+      TransactionsCompanion(
+        allocationBucketId: Value(bucket?.id),
+        transactionType: Value(
+          bucket != null
+              ? TransactionType.planTransfer
+              : (account?.isLiability ?? false)
+              ? TransactionType.creditCardPurchase
+              : TransactionType.expense,
+        ),
+        // The plan category's name is the label; back to spending, a label
+        // that was only the category's name becomes Other.
+        category: bucket != null
+            ? Value(bucket.name)
+            : old != null && t.category == old.name
+            ? const Value('Other')
+            : const Value.absent(),
+      ),
+    );
+    if (!applied) return;
+    final now = (await db.transactionsDao.getTransactionById(transactionId))!;
+    final spend = await _budgetSpend(now);
+    final to = now.allocationBucketId ?? await _defaultExpenseBucketId();
+    if (spend != 0 && to != null) {
+      await db.accountsDao.recordBucketSpend(to, spend);
+    }
+    await _markCategoryPaid(now, sign: 1);
+  });
+
   /// Ids of entries Rivero creates in pairs (plan moves, card-bill legs,
   /// the cash side of an ATM withdrawal).
   static bool _pairedByApp(String id) =>

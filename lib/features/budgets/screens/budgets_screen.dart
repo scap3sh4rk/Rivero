@@ -7,6 +7,7 @@ import 'package:rivero/core/domain/account_role.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/plan/plan_transfer_service.dart';
 import 'package:rivero/core/providers/app_providers.dart';
+import 'package:rivero/core/utils/amount_parser.dart';
 import 'package:rivero/core/utils/currency_formatter.dart';
 import 'package:rivero/design_system/rivero_tokens.dart';
 import 'package:rivero/design_system/widgets/rivero_app_bar.dart';
@@ -19,18 +20,16 @@ import 'package:rivero/features/plan/salary_plan_screen.dart';
 class BudgetsScreen extends ConsumerWidget {
   const BudgetsScreen({super.key});
 
-  /// A plan-only category (nothing moved yet): record that it was paid, out
-  /// of the salary account.
+  /// A plan-only category (rent, family...): record a payment toward it, out
+  /// of the salary account, all of what is left or a part (money sent to
+  /// several people). Can be used again until the category is fully paid.
   Future<void> _markPaid(
     BuildContext context,
     WidgetRef ref,
     AllocationBucket b,
   ) async {
-    if (b.role == AccountRole.expense ||
-        b.allocatedMinorUnits <= 0 ||
-        b.spentMinorUnits > 0) {
-      return;
-    }
+    final left = b.allocatedMinorUnits - b.spentMinorUnits;
+    if (b.role == AccountRole.expense || left <= 0) return;
     // Read from the database, not a provider that may still be loading.
     final db = ref.read(databaseProvider);
     final accounts = (await db.accountsDao.getAllActivePhysicalAccounts())
@@ -46,46 +45,12 @@ class BudgetsScreen extends ConsumerWidget {
         b.linkedPhysicalAccountId != salary.id) {
       return;
     }
-    final amount = CurrencyFormatter.format(b.allocatedMinorUnits);
-    // A bank account never goes below zero because of a plan: if the salary
-    // account cannot cover it, the money must have left before Rivero knew.
-    final canPayNow = salary.balanceMinorUnits >= b.allocatedMinorUnits;
-    final choice = await showDialog<_Paid>(
+    final r = await showDialog<({_Paid when, int amount})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Mark ${b.name} as paid'),
-        content: Text(
-          canPayNow
-              ? 'Already paid: pick the day you paid. It is added to '
-                    'Activity; your balance is not changed.\n'
-                    'Paying now: $amount is taken out of ${salary.name}.'
-              : '${salary.name} holds '
-                    '${CurrencyFormatter.format(salary.balanceMinorUnits)}, '
-                    'less than $amount, so this was paid before. Pick the day '
-                    'you paid; the balance is not changed.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Not yet'),
-          ),
-          if (canPayNow)
-            TextButton(
-              key: const ValueKey('pay-now'),
-              onPressed: () => Navigator.pop(ctx, _Paid.now),
-              child: const Text('Paying now'),
-            ),
-          FilledButton(
-            key: const ValueKey('already-paid'),
-            onPressed: () => Navigator.pop(ctx, _Paid.before),
-            child: const Text('Already paid'),
-          ),
-        ],
-      ),
+      builder: (_) => _MarkPaidDialog(bucket: b, salary: salary, left: left),
     );
-    switch (choice) {
-      case null:
-        return;
+    if (r == null) return;
+    switch (r.when) {
       case _Paid.before:
         // When was it paid? That day's entry appears in Activity.
         if (!context.mounted) return;
@@ -104,13 +69,14 @@ class BudgetsScreen extends ConsumerWidget {
               bucketId: b.id,
               accountId: salary.id,
               on: DateTime(on.year, on.month, on.day, 12),
+              amountMinorUnits: r.amount,
             );
       case _Paid.now:
         await ref
             .read(ledgerServiceProvider)
             .recordManual(
               accountId: salary.id,
-              amountMinorUnits: -b.allocatedMinorUnits,
+              amountMinorUnits: -r.amount,
               type: TransactionType.planTransfer,
               merchant: 'Plan: ${b.name}',
               category: b.name,
@@ -126,6 +92,13 @@ class BudgetsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final buckets = ref.watch(allAllocationBucketsProvider).value ?? const [];
+    // The account plan categories are paid out of (as "Tap when paid").
+    final salaryId = PlanTransferService.salaryAccountOf([
+      for (final a
+          in ref.watch(activePhysicalAccountsProvider).value ??
+              const <PhysicalAccount>[])
+        if (!a.isLiability) a,
+    ], ref.watch(salaryAccountIdProvider))?.id;
     final salary = ref.watch(monthlySalaryProvider);
     final privacy = ref.watch(privacyModeProvider);
     // Spending "left" is the same number Home uses (the account's real
@@ -220,6 +193,7 @@ class BudgetsScreen extends ConsumerWidget {
                   spendingLeft: sts?.usable,
                   spendingTotal: sts?.planTotal,
                   fromAccount: sts?.fromAccount ?? false,
+                  salaryAccountId: salaryId,
                   onTap: () => _markPaid(context, ref, b),
                 )
                 .animate()
@@ -256,10 +230,115 @@ class BudgetsScreen extends ConsumerWidget {
 
 enum _Paid { before, now }
 
+/// How much of a plan category was paid, and whether it already left the
+/// account (only recorded) or is being paid now (taken out of it).
+class _MarkPaidDialog extends StatefulWidget {
+  const _MarkPaidDialog({
+    required this.bucket,
+    required this.salary,
+    required this.left,
+  });
+
+  final AllocationBucket bucket;
+  final PhysicalAccount salary;
+
+  /// What is still unpaid (paise).
+  final int left;
+
+  @override
+  State<_MarkPaidDialog> createState() => _MarkPaidDialogState();
+}
+
+class _MarkPaidDialogState extends State<_MarkPaidDialog> {
+  late final _amount = TextEditingController(text: _plain(widget.left));
+
+  static String _plain(int paise) => paise % 100 == 0
+      ? '${paise ~/ 100}'
+      : '${paise ~/ 100}.${(paise % 100).toString().padLeft(2, '0')}';
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.bucket;
+    final value = parseAmountMinorUnits(_amount.text);
+    final ok = value > 0 && value <= widget.left;
+    // A bank account never goes below zero because of a plan: if the salary
+    // account cannot cover it, the money must have left before Rivero knew.
+    final canPayNow = ok && widget.salary.balanceMinorUnits >= value;
+    final paidSoFar = b.spentMinorUnits;
+    return AlertDialog(
+      title: Text('Paid toward ${b.name}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${paidSoFar > 0 ? '${CurrencyFormatter.format(paidSoFar)} paid so far; ' : ''}'
+            '${CurrencyFormatter.format(widget.left)} left. Sent it in parts '
+            '(to several people)? Enter one part at a time.',
+            style: RiveroTypography.bodySmall,
+          ),
+          const SizedBox(height: RiveroSpacing.field),
+          TextField(
+            key: const ValueKey('paid-amount'),
+            controller: _amount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Amount',
+              prefixText: '₹ ',
+              errorText: value > widget.left
+                  ? 'More than the ${CurrencyFormatter.format(widget.left)} left'
+                  : null,
+            ),
+          ),
+          const SizedBox(height: RiveroSpacing.sm),
+          Text(
+            canPayNow
+                ? 'Already paid: pick the day; your balance is not changed. '
+                      'Paying now: it is taken out of ${widget.salary.name}.'
+                : 'Pick the day you paid; your balance is not changed '
+                      '(${widget.salary.name} holds '
+                      '${CurrencyFormatter.format(widget.salary.balanceMinorUnits)}).',
+            style: RiveroTypography.bodySmall,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Not yet'),
+        ),
+        if (canPayNow)
+          TextButton(
+            key: const ValueKey('pay-now'),
+            onPressed: () =>
+                Navigator.pop(context, (when: _Paid.now, amount: value)),
+            child: const Text('Paying now'),
+          ),
+        FilledButton(
+          key: const ValueKey('already-paid'),
+          onPressed: ok
+              ? () =>
+                    Navigator.pop(context, (when: _Paid.before, amount: value))
+              : null,
+          child: const Text('Already paid'),
+        ),
+      ],
+    );
+  }
+}
+
 class _CategoryTile extends StatelessWidget {
   const _CategoryTile(
     this.b, {
     required this.money,
+    this.salaryAccountId,
     this.onTap,
     this.spendingLeft,
     this.spendingTotal,
@@ -269,6 +348,9 @@ class _CategoryTile extends StatelessWidget {
   final int? spendingLeft;
   final int? spendingTotal;
   final bool fromAccount;
+
+  /// The salary account: categories paid out of it can be marked paid.
+  final String? salaryAccountId;
 
   final VoidCallback? onTap;
 
@@ -315,12 +397,19 @@ class _CategoryTile extends StatelessWidget {
                 color: spending && left < 0 ? RiveroColors.danger : null,
               ),
             ),
+            // The same categories "Tap when paid" takes: paid out of the
+            // salary account (not moved by the plan into another account).
             if (!spending &&
-                b.spentMinorUnits == 0 &&
-                b.allocatedMinorUnits > 0 &&
-                b.linkedPhysicalAccountId == null) ...[
+                b.spentMinorUnits < b.allocatedMinorUnits &&
+                (b.linkedPhysicalAccountId == null ||
+                    b.linkedPhysicalAccountId == salaryAccountId)) ...[
               const SizedBox(height: RiveroSpacing.xs),
-              Text('Tap when paid', style: RiveroTypography.bodySmall),
+              Text(
+                b.spentMinorUnits == 0
+                    ? 'Tap when paid'
+                    : 'Tap when you pay more',
+                style: RiveroTypography.bodySmall,
+              ),
             ],
             if (spending || b.spentMinorUnits > 0) ...[
               const SizedBox(height: RiveroSpacing.sm),

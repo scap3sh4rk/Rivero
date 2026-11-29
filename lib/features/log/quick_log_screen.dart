@@ -38,6 +38,10 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
   bool _income = false;
   bool _calcOpen = false;
   String? _category; // none until the user (or a remembered note) picks one
+
+  /// A plan category (rent, family...) this payment is for, if picked: it
+  /// then counts toward that category, not everyday spending.
+  String? _planBucketId;
   late String? _accountId = ref.read(lastLogAccountProvider);
   String? _savedLabel;
   Timer? _savedTimer;
@@ -292,6 +296,7 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
     if (minor == 0) return;
     if (!await _confirmLargeSpend(account, minor)) return;
     final category = _income ? 'Income' : _category!;
+    final plan = _income ? null : _planBucketId;
     final note = _note.text.trim();
     await ref
         .read(ledgerServiceProvider)
@@ -300,11 +305,14 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
           amountMinorUnits: _income ? minor : -minor,
           type: _income
               ? TransactionType.income
+              : plan != null
+              ? TransactionType.planTransfer
               : account.isLiability
               ? TransactionType.creditCardPurchase
               : TransactionType.expense,
           merchant: note.isEmpty ? category : note,
           category: category,
+          bucketId: plan,
         );
     if (!mounted) return;
     ref.read(lastLogAccountProvider.notifier).state = account.id;
@@ -314,8 +322,13 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
       _text = '';
       _note.clear();
       _category = null;
+      _planBucketId = null;
       _calcOpen = false;
-      _savedLabel = _income ? 'Income saved' : 'Saved to $category';
+      _savedLabel = _income
+          ? 'Income saved'
+          : plan != null
+          ? 'Saved to $category (plan)'
+          : 'Saved to $category';
     });
     _savedTimer?.cancel();
     _savedTimer = Timer(const Duration(milliseconds: 1400), () {
@@ -376,8 +389,17 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
     final account = _account(accounts, buckets);
     final privacy = ref.watch(privacyModeProvider);
     final txns = ref.watch(allTransactionsStreamProvider).value ?? const [];
+    final planCategories = [
+      for (final b
+          in ref.watch(allAllocationBucketsProvider).value ??
+              const <AllocationBucket>[])
+        if (b.role != AccountRole.expense && b.allocatedMinorUnits > 0) b,
+    ];
     final categories = _orderedCategories(txns, [
-      ...{...ref.watch(logCategoriesProvider).map((c) => c.name), ?_category},
+      ...{
+        ...ref.watch(logCategoriesProvider).map((c) => c.name),
+        ?(_planBucketId == null ? _category : null),
+      },
     ]);
     final accountTint = account == null ? null : accountColor(account);
 
@@ -413,12 +435,14 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
                         padding: const EdgeInsets.only(right: RiveroSpacing.sm),
                         child: ChoiceChip(
                           label: Text(c),
-                          selected: _category == c,
+                          selected: _planBucketId == null && _category == c,
                           showCheckmark: false,
                           shape: const StadiumBorder(),
                           // Tap again to clear.
-                          onSelected: (on) =>
-                              setState(() => _category = on ? c : null),
+                          onSelected: (on) => setState(() {
+                            _category = on ? c : null;
+                            _planBucketId = null;
+                          }),
                         ),
                       ),
                     ActionChip(
@@ -431,6 +455,28 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
                         if (name != null) setState(() => _category = name);
                       },
                     ),
+                    // The plan's own categories (rent, family...): paying
+                    // one counts toward it, never against spending.
+                    for (final b in planCategories)
+                      Padding(
+                        padding: const EdgeInsets.only(left: RiveroSpacing.sm),
+                        child: ChoiceChip(
+                          key: ValueKey('plan-category-${b.id}'),
+                          avatar: const Icon(
+                            Icons.event_repeat_rounded,
+                            size: 16,
+                          ),
+                          label: Text(b.name),
+                          tooltip: 'Part of your plan',
+                          selected: _planBucketId == b.id,
+                          showCheckmark: false,
+                          shape: const StadiumBorder(),
+                          onSelected: (on) => setState(() {
+                            _planBucketId = on ? b.id : null;
+                            _category = on ? b.name : null;
+                          }),
+                        ),
+                      ),
                   ],
                 ),
               ),
