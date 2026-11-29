@@ -106,7 +106,7 @@ The project site (`docs/`, published with GitHub Pages) has:
 
 - `develop` is where work happens. `main` is the release branch.
 - CI (`.github/workflows/ci.yml`) runs `tool/verify.sh` on every push and pull request.
-- Every push to `main` runs `.github/workflows/release.yml`, which builds a signed APK and App Bundle, publishes a GitHub Release (notes in `.github/release-notes.md`), and attaches an unsigned iOS `.ipa`.
+- Every push to `main` runs `.github/workflows/release.yml`, which builds a signed APK and App Bundle, publishes a GitHub Release, and attaches an unsigned iOS `.ipa`. The notes are `.github/release-notes.md` (no version in them) with *What's new* filled from that release's `feat`/`fix` commits by `tool/release_notes.py`. Installed apps find the release through *Settings › About › Check for updates*.
 - `.github/workflows/ios.yml` builds the iOS app on macOS and runs it in the simulator when `ios/` changes (or on demand).
 - Signing uses repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Without them the build falls back to the debug key and is not suitable for distribution.
 - The docs site is published by `.github/workflows/pages.yml` when `docs/` changes on `main`.

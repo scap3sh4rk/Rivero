@@ -79,4 +79,23 @@ void main() {
     );
     expect(short.existsSync(), isFalse);
   });
+
+  test("the dialog shows the release's What's new as plain text", () {
+    const body = '''
+## Rivero — Your Money - In Flow
+
+**Rivero is private.**
+
+### What's new in this release
+- Log plan payments **anywhere**, in parts
+- See [the docs](https://example.com)
+
+### Why you'll like it
+- One honest number
+''';
+    expect(
+      UpdateChecker.plainNotes(body),
+      '• Log plan payments anywhere, in parts\n• See the docs',
+    );
+  });
 }

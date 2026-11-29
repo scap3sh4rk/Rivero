@@ -181,7 +181,7 @@ class NotificationBridge {
     }
   }
 
-  /// The installed version ("1.2.5 (19)"), or null off Android.
+  /// The installed version ("2.0.0 (25)"), or null off Android.
   static Future<String?> appVersion() async {
     if (!supported) return null;
     try {

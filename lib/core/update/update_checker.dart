@@ -99,7 +99,7 @@ class UpdateChecker {
           url.host == 'github.com' &&
           size is int &&
           size > 0) {
-        final notes = '${r['body'] ?? ''}'.trim();
+        final notes = plainNotes('${r['body'] ?? ''}');
         return AppUpdate(
           version: m[1]!,
           build: build,
@@ -113,6 +113,34 @@ class UpdateChecker {
       }
     }
     return null;
+  }
+
+  /// The release notes' "What's new" list as plain text (the whole notes
+  /// when there is no such section), without markdown marks.
+  static String plainNotes(String body) {
+    final lines = body.split('\n');
+    final start = lines.indexWhere(
+      (l) => RegExp(r"^#+\s*what'?s new", caseSensitive: false).hasMatch(l),
+    );
+    final section = <String>[];
+    for (var i = start + 1; i < lines.length; i++) {
+      if (start >= 0 && lines[i].startsWith('#')) break;
+      section.add(lines[i]);
+    }
+    final text = (start >= 0 ? section : lines)
+        .map(
+          (l) => l
+              .replaceAll(RegExp('<!--.*?-->'), '')
+              .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]*\)'), (m) => m[1]!)
+              .replaceAll(RegExp(r'^#+\s*'), '')
+              .replaceAll(RegExp(r'^\s*[-*]\s+'), '• ')
+              .replaceAll(RegExp(r'\*\*|__|`|^>\s?'), '')
+              .trimRight(),
+        )
+        .join('\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+    return text.length > 600 ? '${text.substring(0, 600)}…' : text;
   }
 
   /// Downloads [update]'s APK to [file], reporting progress 0..1. The file
