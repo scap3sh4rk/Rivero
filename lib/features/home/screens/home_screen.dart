@@ -9,7 +9,6 @@ import 'package:rivero/design_system/widgets/rivero_app_bar.dart';
 import 'package:rivero/features/home/widgets/backup_reminder_card.dart';
 import 'package:rivero/features/home/widgets/capture_hint_card.dart';
 import 'package:rivero/features/home/widgets/get_started_card.dart';
-import 'package:rivero/features/home/widgets/hidden_messages_card.dart';
 import 'package:rivero/features/home/widgets/home_shortcuts.dart';
 import 'package:rivero/features/home/widgets/review_inbox.dart';
 import 'package:rivero/features/home/widgets/safe_to_spend_hero_card.dart';
@@ -73,7 +72,6 @@ class HomeScreen extends ConsumerWidget {
             const UpdateCard(),
             const GetStartedCard(),
             const CaptureHintCard(),
-            const HiddenMessagesCard(),
             const BackupReminderCard(),
             const SalaryPrompt(),
             const ReviewInbox(),

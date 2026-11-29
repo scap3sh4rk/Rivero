@@ -5,6 +5,7 @@ import 'package:rivero/core/currency/currency.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/domain/card_cycle.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
+import 'package:rivero/core/ledger/ledger_service.dart';
 import 'package:rivero/core/providers/app_providers.dart';
 import 'package:rivero/core/utils/amount_parser.dart';
 import 'package:rivero/core/utils/currency_formatter.dart';
@@ -235,6 +236,30 @@ class AccountDetailScreen extends ConsumerWidget {
               ],
             ),
           ),
+          // A card's bill: mark it paid (it then stops asking).
+          if (account.isLiability &&
+              (ref.watch(cardBillsProvider)[account.id]?.due ?? 0) > 0) ...[
+            const SizedBox(height: RiveroSpacing.md),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton.icon(
+                key: const ValueKey('mark-bill-paid'),
+                onPressed: () => _markBillPaid(
+                  context,
+                  ref,
+                  account,
+                  ref.watch(cardBillsProvider)[account.id]!.due,
+                  all,
+                ),
+                style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                icon: const Icon(Icons.check_circle_outline_rounded),
+                label: Text(
+                  'Mark the ${money(ref.watch(cardBillsProvider)[account.id]!.due)} bill paid',
+                ),
+              ),
+            ),
+          ],
           if (mandates.isNotEmpty) ...[
             const SizedBox(height: RiveroSpacing.xl),
             Text(
@@ -277,6 +302,173 @@ class AccountDetailScreen extends ConsumerWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// The bill was paid: how, then record it (see LedgerService.payCardBill).
+Future<void> _markBillPaid(
+  BuildContext context,
+  WidgetRef ref,
+  PhysicalAccount card,
+  int due,
+  List<PhysicalAccount> accounts,
+) async {
+  final since = DateTime.now().subtract(const Duration(days: 21));
+  final banks = [
+    for (final a in accounts)
+      if (!a.isLiability && a.isActive) a,
+  ];
+  final bankIds = {for (final a in banks) a.id};
+  // Payments already recorded that could be this bill (captured or typed).
+  final recent = [
+    for (final t
+        in ref.read(allTransactionsStreamProvider).value ??
+            const <LedgerTransaction>[])
+      if (bankIds.contains(t.physicalAccountId) &&
+          t.amountMinorUnits < 0 &&
+          !t.isInternalTransfer &&
+          t.linkedTransactionId == null &&
+          !LedgerService.historyOnly(t) &&
+          (t.transactionState == TransactionState.confirmed ||
+              t.transactionState == TransactionState.reconciled) &&
+          !t.transactionTimestamp.isBefore(since))
+        t,
+  ];
+  final r = await showDialog<({int amount, String choice})>(
+    context: context,
+    builder: (_) =>
+        _PayBillDialog(card: card, due: due, banks: banks, recent: recent),
+  );
+  if (r == null) return;
+  final (kind, id) = switch (r.choice.split(':')) {
+    [final k, final v] => (k, v),
+    _ => ('none', ''),
+  };
+  await ref
+      .read(ledgerServiceProvider)
+      .payCardBill(
+        cardId: card.id,
+        amountMinorUnits: r.amount,
+        existingPaymentId: kind == 'tx' ? id : null,
+        fromAccountId: kind == 'from' ? id : null,
+      );
+  if (context.mounted) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('${card.name} bill marked paid')));
+  }
+}
+
+class _PayBillDialog extends StatefulWidget {
+  const _PayBillDialog({
+    required this.card,
+    required this.due,
+    required this.banks,
+    required this.recent,
+  });
+
+  final PhysicalAccount card;
+  final int due;
+  final List<PhysicalAccount> banks;
+  final List<LedgerTransaction> recent;
+
+  @override
+  State<_PayBillDialog> createState() => _PayBillDialogState();
+}
+
+class _PayBillDialogState extends State<_PayBillDialog> {
+  late final _amount = TextEditingController(
+    text: widget.due % 100 == 0
+        ? '${widget.due ~/ 100}'
+        : '${widget.due ~/ 100}.${(widget.due % 100).toString().padLeft(2, '0')}',
+  );
+
+  /// `tx:ID` (a payment already recorded), `from:ID` (taken
+  /// out now) or 'none' (it already left; only the card drops).
+  String? _choice;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = parseAmountMinorUnits(_amount.text);
+    final matches = [
+      for (final t in widget.recent)
+        if (-t.amountMinorUnits == value) t,
+    ];
+    final payer = widget.banks
+        .where((b) => b.id == widget.card.billsPaidFromAccountId)
+        .firstOrNull;
+    final choices = <(String, String)>[
+      for (final t in matches)
+        (
+          'tx:${t.id}',
+          'Already recorded: ${t.merchant}, '
+              '${DateFormat('d MMM').format(t.transactionTimestamp)}, from '
+              '${widget.banks.firstWhere((b) => b.id == t.physicalAccountId).name}',
+        ),
+      for (final b in [?payer, ...widget.banks.where((b) => b != payer)])
+        ('from:${b.id}', 'Paid from ${b.name} now'),
+      ('none', 'It already left my account (only lower what the card owes)'),
+    ];
+    final selected = choices.any((c) => c.$1 == _choice)
+        ? _choice!
+        : choices.first.$1;
+    return AlertDialog(
+      title: Text('${widget.card.name} bill paid'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const ValueKey('bill-paid-amount'),
+              controller: _amount,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Amount paid',
+                prefixText: '₹ ',
+              ),
+            ),
+            const SizedBox(height: RiveroSpacing.md),
+            RadioGroup<String>(
+              groupValue: selected,
+              onChanged: (v) => setState(() => _choice = v),
+              child: Column(
+                children: [
+                  for (final (id, label) in choices)
+                    RadioListTile<String>(
+                      key: ValueKey('bill-paid-$id'),
+                      value: id,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(label, style: RiveroTypography.bodyMedium),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('bill-paid-save'),
+          onPressed: value > 0
+              ? () => Navigator.pop(context, (amount: value, choice: selected))
+              : null,
+          child: const Text('Mark paid'),
+        ),
+      ],
     );
   }
 }

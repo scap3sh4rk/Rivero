@@ -89,9 +89,9 @@ class RiveroNotificationListener : NotificationListenerService() {
         // Android 15+ hides messages it thinks are sensitive (one-time
         // passwords, and on many phones bank SMS) from apps like Rivero: only
         // a fixed "content hidden" text arrives, with nothing to read and no
-        // way to tell a payment from an OTP. It is only counted, so the app
-        // can explain it once (and how to allow Rivero to read them);
-        // queueing it would mean a pop-up for every OTP.
+        // way to tell a payment from an OTP. It is only counted (Recent
+        // captures says how many); queueing it would mean a pop-up for every
+        // OTP.
         val hidden = known && body != null && isHiddenByAndroid(body)
         if (hidden) {
             Diagnostics.note(this, sbn.packageName, "hidden")

@@ -120,9 +120,8 @@ class _CaptureLogScreenState extends ConsumerState<CaptureLogScreen> {
         '${hidden == 1 ? 'message' : 'messages'} from your bank, SMS or '
         'UPI apps$at: Rivero only saw "Sensitive notification content '
         'hidden" (newer Android versions do this for one-time passwords '
-        'and, on many phones, bank messages). Those payments were not '
-        'captured; log them on Log. See Home for how to allow Rivero to '
-        'read them.',
+        'and, on some phones, bank messages). Those payments were not '
+        'captured; log them on Log.',
       );
     }
     // Is the listener still connected (it can drop after an update)?
