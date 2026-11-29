@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:rivero/core/currency/currency.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/domain/card_cycle.dart';
+import 'package:rivero/core/domain/custom_account_types.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/ledger/ledger_service.dart';
 import 'package:rivero/core/providers/app_providers.dart';
@@ -260,6 +261,22 @@ class AccountDetailScreen extends ConsumerWidget {
               ),
             ),
           ],
+          // The bank's statement differs (a fee, interest, a payment Rivero
+          // missed): use the statement's amount for the bill.
+          if (account.isLiability &&
+              !StandardAccountTypes.isLongTermDebt(account.accountType))
+            Center(
+              child: TextButton(
+                key: const ValueKey('statement-amount'),
+                onPressed: () => _useStatementAmount(
+                  context,
+                  ref,
+                  account,
+                  ref.read(cardBillsProvider)[account.id]?.due ?? 0,
+                ),
+                child: const Text('My statement says a different amount'),
+              ),
+            ),
           if (mandates.isNotEmpty) ...[
             const SizedBox(height: RiveroSpacing.xl),
             Text(
@@ -302,6 +319,99 @@ class AccountDetailScreen extends ConsumerWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// What the card's statement says is due; the bill and what the card owes
+/// follow it (see LedgerService.setStatementAmount).
+Future<void> _useStatementAmount(
+  BuildContext context,
+  WidgetRef ref,
+  PhysicalAccount card,
+  int due,
+) async {
+  final amount = await showDialog<int>(
+    context: context,
+    builder: (_) => _StatementDialog(card: card, due: due),
+  );
+  if (amount == null) return;
+  await ref.read(ledgerServiceProvider).setStatementAmount(card.id, amount);
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${card.name}: the bill now follows your statement'),
+      ),
+    );
+  }
+}
+
+class _StatementDialog extends StatefulWidget {
+  const _StatementDialog({required this.card, required this.due});
+
+  final PhysicalAccount card;
+  final int due;
+
+  @override
+  State<_StatementDialog> createState() => _StatementDialogState();
+}
+
+class _StatementDialogState extends State<_StatementDialog> {
+  late final _amount = TextEditingController(
+    text: widget.due % 100 == 0
+        ? '${widget.due ~/ 100}'
+        : '${widget.due ~/ 100}.${(widget.due % 100).toString().padLeft(2, '0')}',
+  );
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _amount.text.trim();
+    final value = parseAmountMinorUnits(text);
+    final ok = value > 0 || text == '0';
+    return AlertDialog(
+      title: const Text('Amount on your statement'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            "The total due on ${widget.card.name}'s latest statement. Fees, "
+            'interest or a payment Rivero did not see can make it differ; '
+            'the bill and what the card owes then follow it. Payments made '
+            'since the statement are taken off.',
+            style: RiveroTypography.bodySmall,
+          ),
+          const SizedBox(height: RiveroSpacing.field),
+          TextField(
+            key: const ValueKey('statement-amount-field'),
+            controller: _amount,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Total due',
+              prefixText: '₹ ',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('statement-amount-save'),
+          onPressed: ok ? () => Navigator.pop(context, value) : null,
+          child: const Text('Use it'),
+        ),
+      ],
     );
   }
 }
