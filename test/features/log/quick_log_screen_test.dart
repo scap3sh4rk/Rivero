@@ -332,4 +332,28 @@ void main() {
     expect(await spent('bucket-expense'), everyday); // not everyday spending
     await finish(tester);
   });
+
+  testWidgets('a spend logged a day late keeps the day it happened', (
+    tester,
+  ) async {
+    await pumpLog(tester);
+    for (final k in ['key-2', 'key-0', 'key-0']) {
+      await press(tester, k);
+    }
+    await pick(tester, 'Food');
+    await tester.tap(find.byKey(const ValueKey('day-pill')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Yesterday'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Yesterday'), findsOneWidget); // the pill says so
+    await saveAndSettle(tester);
+    final t = (await tester.runAsync(() => db.select(db.transactions).get()))!
+        .firstWhere((t) => t.amountMinorUnits == -20000);
+    final yesterday = DateTime.now().subtract(const Duration(days: 1));
+    expect(t.transactionTimestamp.day, yesterday.day);
+    expect(t.transactionTimestamp.month, yesterday.month);
+    await finish(tester);
+  });
 }
