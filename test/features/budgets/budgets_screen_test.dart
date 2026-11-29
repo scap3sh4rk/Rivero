@@ -153,7 +153,33 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Mark Emergency Fund as paid'), findsOneWidget);
+      expect(find.text('Paid toward Emergency Fund'), findsOneWidget);
+      // Paid in parts: ₹10,000 now...
+      await tester.enterText(
+        find.byKey(const ValueKey('paid-amount')),
+        '10000',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('pay-now')));
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      Future<int> spent() async => (await tester.runAsync(
+        () => db.accountsDao.getBucketById('bucket-savings'),
+      ))!.spentMinorUnits;
+      expect(await spent(), 1000000);
+      // ...and the rest (what is left is offered).
+      expect(find.text('Tap when you pay more'), findsOneWidget);
+      await tester.tap(find.text('Emergency Fund'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('20000'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pay-now')));
       for (var i = 0; i < 6; i++) {
         await tester.runAsync(
@@ -165,10 +191,7 @@ void main() {
         () => db.accountsDao.getPhysicalAccountById('acc-salary'),
       ))!.balanceMinorUnits;
       expect(before - after, 3000000); // the category's ₹30,000 left salary
-      final bucket = (await tester.runAsync(
-        () => db.accountsDao.getBucketById('bucket-savings'),
-      ))!;
-      expect(bucket.spentMinorUnits, 3000000);
+      expect(await spent(), 3000000);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(milliseconds: 100));

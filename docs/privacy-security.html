@@ -37,7 +37,7 @@
 <li>No analytics, advertising or tracking SDKs.</li>
 <li>No bank login, no credentials, no screen scraping.</li>
 <li>No <code>READ_SMS</code> or other SMS permission. Ever.</li>
-<li>No upload of your data. The only network use is the optional Google Drive backup you start yourself.</li>
+<li>No upload of your data. Network use: the optional Google Drive backup you start yourself, and (Android) a check for a newer Rivero on GitHub at most once a day, which sends nothing about you and can be turned off in Settings → About.</li>
 </ul>
 
 <h2 id="permissions">Permissions</h2>
@@ -49,7 +49,7 @@
 <tr><td>Files you pick (statement import)</td><td>A PDF or CSV statement is read on the phone. A PDF password is used once to open the file and is never stored.</td></tr>
 <tr><td>Biometrics</td><td>Optional app lock.</td></tr>
 <tr><td>Camera / photos (when you choose)</td><td>Bill photos, account pictures, bill scanning (text recognised on the phone).</td></tr>
-<tr><td>Internet</td><td>Optional Google Drive backup only (manual or automatic). "Report this format" opens your browser; nothing is sent unless you submit the GitHub form yourself, after reviewing the redacted text.</td></tr>
+<tr><td>Internet</td><td>Optional Google Drive backup (manual or automatic), and the update check: an anonymous request for Rivero's latest release on GitHub, at most once a day (Settings → About → Look for updates by itself). An update is downloaded only when you tap Update, and Android installs it only if it is signed with Rivero's key. "Report this format" opens your browser; nothing is sent unless you submit the GitHub form yourself, after reviewing the redacted text.</td></tr>
 </table>
 
 <h2 id="how-data-is-protected">How data is protected</h2>
@@ -100,6 +100,7 @@
 <tr><td>Encrypted</td><td>Yes: database, capture queue and backups.</td></tr>
 <tr><td>Can users delete data</td><td>Yes: delete entries, or Settings → Delete all data.</td></tr>
 <tr><td>Optional transfer</td><td>Google Drive backup, started by the user, encrypted on the phone first.</td></tr>
+<tr><td>Install other apps (updates)</td><td>Only Rivero's own update, downloaded from its GitHub release when you agree; Android asks before installing and checks it is signed with Rivero's key.</td></tr>
 </table>
 <p>Before Android's notification-access page opens, Rivero shows a <strong>prominent disclosure</strong> explaining what is read and kept. Settings → Capture also checks that battery saving does not stop capture (Battery → Unrestricted).</p>
 

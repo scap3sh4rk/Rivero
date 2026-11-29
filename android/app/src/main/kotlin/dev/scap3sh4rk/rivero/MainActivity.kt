@@ -159,6 +159,17 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 // UPI apps installed on this phone: apps that can open upi://pay.
                 "upiApps" -> result.success(installedUpiApps())
+                // May Rivero read notifications Android thinks are sensitive
+                // (Android 15+)? "allowed", "hidden" or "unknown".
+                "sensitiveAccess" -> result.success(sensitiveAccess())
+                // The installed build number (Android version code).
+                "appBuild" -> {
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    @Suppress("DEPRECATION")
+                    result.success(if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong())
+                }
+                // Opens Android's installer on a downloaded update (in cache/updates).
+                "installApk" -> result.success(installApk(call.argument<String>("path") ?: ""))
                 // The installed version, for Settings > About.
                 "appVersion" -> {
                     val info = packageManager.getPackageInfo(packageName, 0)
@@ -192,6 +203,48 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /** Android 15+ hides sensitive notification text from apps unless this
+     *  app op is allowed (it can only be granted from a computer, with adb).
+     *  Older Android versions do not hide it. */
+    private fun sensitiveAccess(): String {
+        if (Build.VERSION.SDK_INT < 35) return "allowed"
+        return try {
+            val ops = getSystemService(android.app.AppOpsManager::class.java)
+            when (ops.unsafeCheckOpNoThrow(
+                "android:receive_sensitive_notifications",
+                applicationInfo.uid,
+                packageName,
+            )) {
+                android.app.AppOpsManager.MODE_ALLOWED -> "allowed"
+                else -> "hidden"
+            }
+        } catch (_: Exception) {
+            "unknown"
+        }
+    }
+
+    /** "started", "permission" (the user must allow installs from Rivero
+     *  first; that settings page is opened) or "missing". */
+    private fun installApk(path: String): String {
+        val file = java.io.File(path)
+        val updates = java.io.File(cacheDir, "updates")
+        if (!file.isFile || file.parentFile?.canonicalPath != updates.canonicalPath) return "missing"
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                    .setData(android.net.Uri.parse("package:$packageName")),
+            )
+            return "permission"
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", file)
+        startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        return "started"
     }
 
     override fun onDestroy() {

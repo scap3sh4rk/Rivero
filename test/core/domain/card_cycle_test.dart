@@ -105,8 +105,10 @@ void main() {
       expect(b.byCard['slice']!.canPay, isFalse);
       expect(b.byCard['slice']!.shortBy, 20000);
       expect(b.payerOf['slice']!.id, 'slicebank');
-      // All cards together: the salary account can top up the rest.
-      expect(b.all.canPay, isTrue);
+      // All cards together give the same answer as each card: the salary
+      // account is not counted for a card paid from another account.
+      expect(b.all.canPay, isFalse);
+      expect(b.all.shortBy, 20000);
     });
 
     test('an account marked as not for card bills is never counted', () {

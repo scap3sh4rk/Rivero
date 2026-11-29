@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:rivero/core/backup/auto_backup.dart';
 import 'package:rivero/core/backup/drive_backup.dart';
+import 'package:rivero/core/database/daos/settings_dao.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/ingestion/capture_decisions.dart';
 import 'package:rivero/core/ingestion/mandate_tracker.dart';
@@ -21,6 +22,7 @@ import 'package:rivero/design_system/rivero_tokens.dart';
 import 'package:rivero/features/main/data_gate.dart';
 import 'package:rivero/features/main/main_screen.dart';
 import 'package:rivero/features/settings/screens/about_screen.dart';
+import 'package:rivero/features/update/update_flow.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -167,6 +169,14 @@ class _RiveroAppState extends ConsumerState<RiveroApp>
         await AutoBackup(db).runIfDue(DriveBackup().uploadSilently);
       } on Object {
         // Try again on the next start or resume.
+      }
+      // A newer Rivero on GitHub (once a day, when allowed): offered on
+      // Home unless the user put this one off.
+      final update = await dailyUpdateCheck(db);
+      if (update != null &&
+          await db.settingsDao.get(SettingKeys.updateDismissed) !=
+              '${update.build}') {
+        ref.read(availableUpdateProvider.notifier).state = update;
       }
       await db.ingestionLogsDao.purgeLogsOlderThan(
         now.subtract(const Duration(days: 90)),

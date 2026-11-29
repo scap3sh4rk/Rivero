@@ -28,6 +28,9 @@ class IngestionLogsDao extends DatabaseAccessor<RiveroDatabase>
   /// Reason stored for a bank's "autopay failed" message.
   static const autopayFailed = 'Autopay failed';
 
+  /// What Android (15+) shows apps instead of a notification it hides.
+  static const hiddenByAndroid = 'Sensitive notification content hidden';
+
   /// Bank messages from the last 30 days the user should see: ones Rivero
   /// could not read (not promotions) and failed autopays; not dismissed.
   /// Newest first.
@@ -38,6 +41,9 @@ class IngestionLogsDao extends DatabaseAccessor<RiveroDatabase>
             (t) =>
                 t.parseStatus.equals(ParseStatus.failed.name) &
                 t.failureReason.isIn([unreadable, autopayFailed]) &
+                // Android's "content hidden" text, queued by an older
+                // version: nothing in it to read or add.
+                t.rawPayload.isNotValue(hiddenByAndroid) &
                 t.receivedAt.isBiggerOrEqualValue(since),
           )
           ..orderBy([

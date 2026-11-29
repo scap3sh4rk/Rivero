@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/database/database_seeder.dart';
+import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/providers/app_providers.dart';
 import 'package:rivero/design_system/widgets/bank_badge.dart';
 import 'package:rivero/features/accounts/screens/account_detail_screen.dart';
@@ -380,6 +381,84 @@ void main() {
           .any((b) => b.imagePath == icon.path && b.size == 48),
       isTrue,
     );
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets('cards: what they owe in all, the bill due, one short answer', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final mem = RiveroDatabase.memory();
+    addTearDown(mem.close);
+    final now = DateTime.now();
+    // The statement was today: what is spent from today goes on the next one.
+    final today = now.day > 28 ? 28 : now.day;
+    final at = DateTime(now.year, now.month, today, 1);
+    await tester.runAsync(() async {
+      Future<void> acc(
+        String id,
+        int bal, {
+        bool card = false,
+        String? paidFrom,
+      }) => mem.accountsDao.upsertPhysicalAccount(
+        PhysicalAccountsCompanion(
+          id: Value(id),
+          name: Value(id),
+          institution: const Value('Slice'),
+          accountMask: Value(card ? '9167' : '1111'),
+          balanceMinorUnits: Value(bal),
+          isLiability: Value(card),
+          creditLimitMinorUnits: Value(card ? 5800000 : 0),
+          statementDay: Value(card ? today : null),
+          paymentDueDay: Value(card ? 5 : null),
+          billsPaidFromAccountId: Value(paidFrom),
+          createdAt: Value(at),
+          updatedAt: Value(at),
+        ),
+      );
+      await acc('Salary', 10000000); // plenty, but not for this card
+      await acc('Slice Savings', 495623);
+      await acc('Slice CC', -544900, card: true, paidFrom: 'Slice Savings');
+      await mem.transactionsDao.insertTransaction(
+        TransactionsCompanion(
+          id: const Value('new-spend'),
+          physicalAccountId: const Value('Slice CC'),
+          amountMinorUnits: const Value(-34100),
+          transactionType: const Value(TransactionType.creditCardPurchase),
+          transactionState: const Value(TransactionState.confirmed),
+          merchant: const Value('Shop'),
+          category: const Value('Food'),
+          transactionTimestamp: Value(at.add(const Duration(hours: 1))),
+          createdAt: Value(at),
+        ),
+      );
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [databaseProvider.overrideWithValue(mem)],
+        child: const MaterialApp(home: AccountsScreen()),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    String text(String key) =>
+        tester.widget<Text>(find.byKey(ValueKey(key))).data!;
+    // Everything owed, including the new spend.
+    expect(text('cards-owe'), 'Cards owe ₹5,449.00');
+    // The bill due (₹5,449 − ₹341), judged on Slice Savings alone: short,
+    // like the card itself says (the salary account does not count).
+    expect(text('cards-due'), contains('₹5,108.00 due'));
+    expect(text('cards-due'), contains('short by ₹151.77'));
+    expect(text('next-bill-Slice CC'), startsWith('₹341.00 spent since'));
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));

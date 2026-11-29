@@ -4,9 +4,11 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:rivero/core/currency/currency.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/domain/account_role.dart';
+import 'package:rivero/core/domain/card_cycle.dart';
 import 'package:rivero/core/domain/custom_account_types.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/providers/app_providers.dart';
@@ -38,6 +40,14 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
   bool _income = false;
   bool _calcOpen = false;
   String? _category; // none until the user (or a remembered note) picks one
+
+  /// The day it was spent (null = now). Logging a day late matters on a
+  /// card's statement day: the spend belongs on the bill that just closed.
+  DateTime? _day;
+
+  /// A plan category (rent, family...) this payment is for, if picked: it
+  /// then counts toward that category, not everyday spending.
+  String? _planBucketId;
   late String? _accountId = ref.read(lastLogAccountProvider);
   String? _savedLabel;
   Timer? _savedTimer;
@@ -287,11 +297,61 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
     return go ?? false;
   }
 
+  /// When it was spent: now, or the picked day at this time of day.
+  DateTime? _whenSpent() {
+    final d = _day;
+    if (d == null) return null;
+    final now = DateTime.now();
+    return DateTime(d.year, d.month, d.day, now.hour, now.minute);
+  }
+
+  String get _dayLabel {
+    final d = _day;
+    if (d == null) return 'Today';
+    final today = DateUtils.dateOnly(DateTime.now());
+    if (DateUtils.isSameDay(d, today.subtract(const Duration(days: 1)))) {
+      return 'Yesterday';
+    }
+    return DateFormat('d MMM').format(d);
+  }
+
+  Future<void> _pickDay() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final picked = await showPicker<String>(
+      context,
+      title: 'When was it?',
+      selected: _day == null ? 'today' : null,
+      options: const [
+        PickerOption('today', 'Today'),
+        PickerOption('yesterday', 'Yesterday'),
+        PickerOption('pick', 'Pick a date…'),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    switch (picked.value) {
+      case 'today':
+        setState(() => _day = null);
+      case 'yesterday':
+        setState(() => _day = today.subtract(const Duration(days: 1)));
+      default:
+        final d = await showDatePicker(
+          context: context,
+          initialDate: _day ?? today,
+          firstDate: DateTime(today.year - 1),
+          lastDate: today,
+        );
+        if (d != null && mounted) {
+          setState(() => _day = DateUtils.isSameDay(d, today) ? null : d);
+        }
+    }
+  }
+
   Future<void> _save(PhysicalAccount account) async {
     final minor = _amount;
     if (minor == 0) return;
     if (!await _confirmLargeSpend(account, minor)) return;
     final category = _income ? 'Income' : _category!;
+    final plan = _income ? null : _planBucketId;
     final note = _note.text.trim();
     await ref
         .read(ledgerServiceProvider)
@@ -300,11 +360,15 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
           amountMinorUnits: _income ? minor : -minor,
           type: _income
               ? TransactionType.income
+              : plan != null
+              ? TransactionType.planTransfer
               : account.isLiability
               ? TransactionType.creditCardPurchase
               : TransactionType.expense,
           merchant: note.isEmpty ? category : note,
           category: category,
+          bucketId: plan,
+          at: _whenSpent(),
         );
     if (!mounted) return;
     ref.read(lastLogAccountProvider.notifier).state = account.id;
@@ -314,8 +378,14 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
       _text = '';
       _note.clear();
       _category = null;
+      _planBucketId = null;
+      _day = null;
       _calcOpen = false;
-      _savedLabel = _income ? 'Income saved' : 'Saved to $category';
+      _savedLabel = _income
+          ? 'Income saved'
+          : plan != null
+          ? 'Saved to $category (plan)'
+          : 'Saved to $category';
     });
     _savedTimer?.cancel();
     _savedTimer = Timer(const Duration(milliseconds: 1400), () {
@@ -376,10 +446,43 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
     final account = _account(accounts, buckets);
     final privacy = ref.watch(privacyModeProvider);
     final txns = ref.watch(allTransactionsStreamProvider).value ?? const [];
+    final planCategories = [
+      for (final b
+          in ref.watch(allAllocationBucketsProvider).value ??
+              const <AllocationBucket>[])
+        if (b.role != AccountRole.expense && b.allocatedMinorUnits > 0) b,
+    ];
     final categories = _orderedCategories(txns, [
-      ...{...ref.watch(logCategoriesProvider).map((c) => c.name), ?_category},
+      ...{
+        ...ref.watch(logCategoriesProvider).map((c) => c.name),
+        ?(_planBucketId == null ? _category : null),
+      },
     ]);
     final accountTint = account == null ? null : accountColor(account);
+    // On a card's statement day (and the day after) a spend logged late
+    // decides the bill: say so, so it is given the day it happened.
+    final cycle = account != null && account.isLiability
+        ? CardCycle.of(
+            statementDay: account.statementDay,
+            paymentDueDay: account.paymentDueDay,
+            now: DateTime.now(),
+          )
+        : null;
+    final sinceStatement = cycle == null
+        ? null
+        : DateUtils.dateOnly(DateTime.now())
+              .difference(cycle.lastStatement)
+              .inDays;
+    final dayHint =
+        !_income &&
+            _day == null &&
+            sinceStatement != null &&
+            sinceStatement <= 1
+        ? 'A new bill started on '
+              '${DateFormat('d MMM').format(cycle!.lastStatement)}. Spent '
+              'before that? Tap Today and pick the day, so it goes on the '
+              'bill due ${DateFormat('d MMM').format(cycle.lastDue)}.'
+        : null;
 
     return Scaffold(
       backgroundColor: RiveroColors.background,
@@ -413,12 +516,14 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
                         padding: const EdgeInsets.only(right: RiveroSpacing.sm),
                         child: ChoiceChip(
                           label: Text(c),
-                          selected: _category == c,
+                          selected: _planBucketId == null && _category == c,
                           showCheckmark: false,
                           shape: const StadiumBorder(),
                           // Tap again to clear.
-                          onSelected: (on) =>
-                              setState(() => _category = on ? c : null),
+                          onSelected: (on) => setState(() {
+                            _category = on ? c : null;
+                            _planBucketId = null;
+                          }),
                         ),
                       ),
                     ActionChip(
@@ -431,6 +536,28 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
                         if (name != null) setState(() => _category = name);
                       },
                     ),
+                    // The plan's own categories (rent, family...): paying
+                    // one counts toward it, never against spending.
+                    for (final b in planCategories)
+                      Padding(
+                        padding: const EdgeInsets.only(left: RiveroSpacing.sm),
+                        child: ChoiceChip(
+                          key: ValueKey('plan-category-${b.id}'),
+                          avatar: const Icon(
+                            Icons.event_repeat_rounded,
+                            size: 16,
+                          ),
+                          label: Text(b.name),
+                          tooltip: 'Part of your plan',
+                          selected: _planBucketId == b.id,
+                          showCheckmark: false,
+                          shape: const StadiumBorder(),
+                          onSelected: (on) => setState(() {
+                            _planBucketId = on ? b.id : null;
+                            _category = on ? b.name : null;
+                          }),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -529,6 +656,16 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
                     ),
                     const SizedBox(width: RiveroSpacing.sm),
                     Expanded(
+                      child: _Pill(
+                        key: const ValueKey('day-pill'),
+                        icon: Icons.event_rounded,
+                        label: _dayLabel,
+                        active: _day != null,
+                        onTap: _pickDay,
+                      ),
+                    ),
+                    const SizedBox(width: RiveroSpacing.sm),
+                    Expanded(
                       flex: 2,
                       child: _Pill(
                         key: const ValueKey('account-chip'),
@@ -579,6 +716,20 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
                       ),
                     ),
                   ],
+                ),
+              ),
+            if (dayHint != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  RiveroSpacing.lg,
+                  0,
+                  RiveroSpacing.lg,
+                  RiveroSpacing.sm,
+                ),
+                child: Text(
+                  dayHint,
+                  key: const ValueKey('statement-day-hint'),
+                  style: RiveroTypography.bodySmall,
                 ),
               ),
             AnimatedSize(

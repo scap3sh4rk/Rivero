@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:rivero/core/database/database.dart';
+import 'package:rivero/core/domain/account_role.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/ledger/ledger_service.dart';
 import 'package:rivero/core/providers/app_providers.dart';
@@ -73,6 +74,19 @@ class _TransactionDetailSheetState
         );
     final fresh = await _db.transactionsDao.getTransactionById(t.id);
     if (fresh != null && mounted) setState(() => _t = fresh);
+  }
+
+  /// Files this payment under plan category [bucketId] (or back as
+  /// spending when null): money sent to family, rent paid...
+  Future<void> _setPlan(String? bucketId) async {
+    await ref.read(ledgerServiceProvider).setPlanCategory(_t.id, bucketId);
+    final fresh = await _db.transactionsDao.getTransactionById(_t.id);
+    if (fresh != null && mounted) {
+      setState(() {
+        _t = fresh;
+        _category = fresh.category;
+      });
+    }
   }
 
   /// The payment came from (or landed in) another account: move it there.
@@ -173,6 +187,18 @@ class _TransactionDetailSheetState
       t.category,
       _category,
     }.toList();
+    // The plan's own categories (rent, family...), to file this under.
+    final planCats = [
+      for (final b
+          in ref.watch(allAllocationBucketsProvider).value ??
+              const <AllocationBucket>[])
+        if (b.role != AccountRole.expense &&
+            (b.allocatedMinorUnits > 0 || b.id == t.allocationBucketId))
+          b,
+    ];
+    final filedUnder = t.transactionType == TransactionType.planTransfer
+        ? t.allocationBucketId
+        : null;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -332,7 +358,8 @@ class _TransactionDetailSheetState
                 ),
               ),
             const SizedBox(height: RiveroSpacing.sm),
-            if (!credit)
+            // Filed under the plan: its category is the plan's, not these.
+            if (!credit && filedUnder == null)
               Wrap(
                 spacing: RiveroSpacing.sm,
                 runSpacing: RiveroSpacing.xs,
@@ -357,6 +384,28 @@ class _TransactionDetailSheetState
                   ),
                 ],
               ),
+            if (planCats.isNotEmpty && LedgerService.canFileUnderPlan(t)) ...[
+              const SizedBox(height: RiveroSpacing.md),
+              Text('Part of your plan?', style: RiveroTypography.bodySmall),
+              const SizedBox(height: RiveroSpacing.xs),
+              Wrap(
+                spacing: RiveroSpacing.sm,
+                runSpacing: RiveroSpacing.xs,
+                children: [
+                  for (final b in planCats)
+                    ChoiceChip(
+                      key: ValueKey('detail-plan-${b.id}'),
+                      avatar: const Icon(Icons.event_repeat_rounded, size: 16),
+                      label: Text(b.name),
+                      selected: filedUnder == b.id,
+                      showCheckmark: false,
+                      shape: const StadiumBorder(),
+                      // Tap again to file it back as spending.
+                      onSelected: (on) => _setPlan(on ? b.id : null),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: RiveroSpacing.xl),
             if (pending)
               Row(

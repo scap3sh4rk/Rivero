@@ -125,7 +125,27 @@ class AccountsScreen extends ConsumerWidget {
           ),
           if (!folded) ...[
             if (g == AccountGroup.card)
-              _CardsSummary(afford: bills.all, money: money),
+              _CardsSummary(
+                afford: bills.all,
+                money: money,
+                outstanding: cards.fold<int>(
+                  0,
+                  (s, c) => s + (cardBills[c.id]?.owed ?? 0),
+                ),
+                nextDue:
+                    [
+                      for (final c in cards)
+                        if ((cardBills[c.id]?.due ?? 0) > 0)
+                          ?CardCycle.of(
+                            statementDay: c.statementDay,
+                            paymentDueDay: c.paymentDueDay,
+                            now: DateTime.now(),
+                          )?.lastDue,
+                    ].fold<DateTime?>(
+                      null,
+                      (a, d) => a == null || d.isBefore(a) ? d : a,
+                    ),
+              ),
             ReorderableListView(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -659,6 +679,18 @@ class _AccountRow extends ConsumerWidget {
         ],
       ),
       ..._affordLine(owed, money),
+      // Spent since the statement: not part of this bill.
+      if ((bill?.nextBill ?? 0) > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: RiveroSpacing.xs),
+          child: Text(
+            '${money(bill!.nextBill)} spent since '
+            '${DateFormat('d MMM').format(cycle.lastStatement)} goes on the '
+            '${DateFormat('d MMM').format(cycle.nextStatement)} bill',
+            key: ValueKey('next-bill-${a.id}'),
+            style: RiveroTypography.bodySmall,
+          ),
+        ),
     ];
   }
 
@@ -783,17 +815,33 @@ class _UsageBar extends StatelessWidget {
   }
 }
 
-/// All cards together: what they owe against what you hold.
+/// All cards together: everything they owe (it moves with every spend),
+/// then the bills due now and whether their paying accounts cover them.
 class _CardsSummary extends StatelessWidget {
-  const _CardsSummary({required this.afford, required this.money});
+  const _CardsSummary({
+    required this.afford,
+    required this.money,
+    required this.outstanding,
+    required this.nextDue,
+  });
 
+  /// The bills due now (the last statements), against their accounts.
   final CardAffordability afford;
   final String Function(int) money;
+
+  /// Everything the cards owe, including what goes on the next bills.
+  final int outstanding;
+
+  /// The soonest due date of an unpaid bill.
+  final DateTime? nextDue;
 
   @override
   Widget build(BuildContext context) {
     final a = afford;
-    if (a.owed == 0) return const SizedBox.shrink();
+    if (outstanding == 0) return const SizedBox.shrink();
+    final when = nextDue == null
+        ? ''
+        : ' by ${DateFormat('d MMM').format(nextDue!)}';
     final color = a.canPay ? RiveroColors.success : RiveroColors.danger;
     // Space above and below: it never touches the first card.
     return Padding(
@@ -812,15 +860,19 @@ class _CardsSummary extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Cards owe ${money(a.owed)}',
+                    'Cards owe ${money(outstanding)}',
+                    key: const ValueKey('cards-owe'),
                     style: RiveroTypography.bodyLarge,
                   ),
                   Text(
-                    // Each card from its own account where one is set,
-                    // the rest from your other accounts (see CardBills).
-                    a.canPay
-                        ? 'You can pay every card'
-                        : 'Short by ${money(a.shortBy)} to pay every card',
+                    // Each card from its own paying account (see CardBills).
+                    a.owed == 0
+                        ? 'No bill due now: it all goes on the next statements'
+                        : a.canPay
+                        ? '${money(a.owed)} due$when · you can pay it'
+                        : '${money(a.owed)} due$when · short by '
+                              '${money(a.shortBy)}',
+                    key: const ValueKey('cards-due'),
                     style: RiveroTypography.bodySmall.copyWith(color: color),
                   ),
                 ],

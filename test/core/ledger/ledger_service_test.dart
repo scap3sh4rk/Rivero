@@ -196,6 +196,51 @@ void main() {
     expect(await balance('bank'), 0); // nothing counted either way
   });
 
+  test(
+    'a spend filed under a plan category leaves the spending budget',
+    () async {
+      await db.accountsDao.upsertBucket(
+        AllocationBucketsCompanion(
+          id: const Value('fam'),
+          name: const Value('Family'),
+          role: const Value(AccountRole.custom),
+          allocatedMinorUnits: const Value(1500000),
+          createdAt: Value(now),
+          updatedAt: Value(now),
+        ),
+      );
+      Future<int> family() async =>
+          (await db.accountsDao.getBucketById('fam'))!.spentMinorUnits;
+      await db.accountsDao.updateAccountBalance('bank', 2000000);
+      await txn('mom', 'bank', -500000, TransactionType.expense);
+      await ledger.confirm('mom');
+      expect(await spent(), 500000);
+
+      // "Part of your plan: Family" - ₹5,000 of the ₹15,000 sent.
+      await ledger.setPlanCategory('mom', 'fam');
+      var t = (await db.transactionsDao.getTransactionById('mom'))!;
+      expect(t.transactionType, TransactionType.planTransfer);
+      expect(t.category, 'Family');
+      expect(await spent(), 0); // not everyday spending any more
+      expect(await family(), 500000); // a part of Family is paid
+      expect(await balance('bank'), 1500000); // the balance is untouched
+
+      // Filed back as spending.
+      await ledger.setPlanCategory('mom', null);
+      t = (await db.transactionsDao.getTransactionById('mom'))!;
+      expect(t.transactionType, TransactionType.expense);
+      expect(await spent(), 500000);
+      expect(await family(), 0);
+
+      // Money in cannot be filed under the plan.
+      await txn('in', 'bank', 100000, TransactionType.income);
+      expect(
+        () => ledger.setPlanCategory('in', 'fam'),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
+
   test('deleting a confirmed expense gives back balance and budget', () async {
     await db.accountsDao.updateAccountBalance('bank', 100000);
     await txn('e', 'bank', -50000, TransactionType.expense);

@@ -98,6 +98,7 @@
 <div class="warn"><p>A plan never takes an account below zero. If the salary account holds less than the plan moves, Apply refuses and tells you why.</p></div>
 <h3>Marking a category paid</h3>
 <p>Tap a plan-only category on the Plan tab. Choose <strong>Already paid</strong> and pick the day you paid: the payment is added to Activity on that day and the category counts as paid, without changing the balance (it already shows the payment). Or choose <strong>Paying now</strong>: the amount comes out of the salary account today. Deleting that entry in Activity makes the category unpaid again.</p>
+<p>Paid in parts (₹5,000 to one person, ₹10,000 to another)? Enter one part at a time: the amount box starts with what is left, and the category shows <em>Tap when you pay more</em> until it is fully paid. You can also log a plan payment from the <strong>Log</strong> tab (the plan's categories come after the spending ones, marked with a calendar icon), or open any payment in Activity, including captured ones, and choose <strong>Part of your plan?</strong> Plan payments never count against everyday spending. If your salary arrives early and you pay rent or family before applying the plan, applying it for the new cycle counts those payments as already paid.</p>
 <h3>Goals</h3>
 <p>At the bottom of the Plan tab (and on Home), <strong>Goals</strong> lets you save towards something ("Car, ₹5,00,000 by June"). Choose what counts towards it, in any mix: <strong>fixed deposits</strong> (with the interest earned so far), <strong>accounts</strong> and <strong>demat</strong>, what you pay into a <strong>plan category</strong> from now on, and <strong>cash, stocks, gold or anything else</strong> you value yourself (update the value when it changes). Each goal shows a progress ring, what each source adds, how much you still need each month, and whether you are on track or <em>behind by ₹…</em>. Tap a goal to edit it. Deleting is in the editor and asks first, with an Undo after. A goal never creates or moves money; it only reads it.</p>
 <h3>When salary arrives</h3>
@@ -126,6 +127,7 @@
 <li>If a spend is bigger than the account holds or than you have left to spend, Rivero asks <strong>Log this anyway?</strong></li>
 <li>Amounts above ₹100 crore are refused; zero and negative amounts are not accepted.</li>
 <li><strong>Scan a bill</strong> reads the total from a photo on your phone (on-device text recognition) and attaches the photo.</li>
+<li><strong>When was it?</strong> The day pill (Today) sets the day it was spent: Yesterday, or any date. On a card's statement day Log reminds you: a spend from before the statement belongs on the bill that just closed, so give it its real day.</li>
 </ul>
 
 <h2 id="activity-and-analytics">Activity and analytics</h2>
@@ -184,6 +186,7 @@
 <p>Settings → <strong>Rules</strong> sorts captured payments for you: <em>when the payee or message contains</em> some text (and, optionally, the amount is in a range), <em>put it in</em> a category, or <em>ignore it</em>. The first matching rule wins. A payment sorted by a rule still waits for your Accept unless automatic accept is on. After you file the same payee in the same category twice, Rivero offers to <strong>Make a rule</strong>.</p>
 <h3>When a payment does not show up</h3>
 <p>Open Settings → Capture → <strong>Recent captures</strong>. It lists every notification Rivero received and what it did (recorded, ignored and why, or could not read), plus counters from the phone: how many notifications from your payment and bank apps had money in them, how many did not, and how many had <em>hidden text</em>. If text is hidden, set your phone's notifications to show content for your messages and UPI apps. Home also shows a card while notification access is off.</p>
+<p><strong>"Sensitive notification content hidden".</strong> Newer Android versions hide notifications they think are sensitive (one-time passwords and, on many phones, bank messages) from apps like Rivero, so Rivero cannot read them. Home then says <em>Android is hiding bank messages from Rivero</em> once (no pop-up for each) and shows how to allow it: a single adb command run from a computer, which you can copy from there. Until then, log those payments on the Log tab.</p>
 <p>A message Rivero could not read appears under <em>Bank messages to check</em> on Home. <strong>Report this format</strong> helps fix it for everyone: it shows the message with every digit, UPI ID and name hidden, lets you remove anything else personal, and then opens a filled-in GitHub report in your browser. Nothing is sent unless you submit it there.</p>
 <h3>Reminders</h3>
 <p>Settings → <strong>Reminders</strong> (Android) sends phone reminders: a credit card bill every day from 5 days before it is due until the due date, and every day while it is overdue (with whether your accounts cover it), an autopay the day before (warning if the account is short), money you owe the day before you said you would pay it back, and a nudge when someone has owed you for 30 days. Each kind can be switched off. Reminders are planned on the phone and survive a restart.</p>
@@ -202,6 +205,7 @@
 <li><strong>Widget</strong>: long-press your home screen → Widgets → Rivero. It shows Safe to spend per day and the days to payday, with a <strong>Log</strong> button. It updates whenever Rivero's number changes. With <em>Hide amounts</em> or <em>App lock</em> on, it shows ₹•••• instead of the amount.</li>
 <li><strong>Shortcuts</strong>: long-press the Rivero icon for <em>Log</em>, <em>Scan bill</em> and <em>Activity</em>.</li>
 <li><strong>About</strong>: Settings → About Rivero shows the version, what changed in each version, the privacy page, the user guide and the open-source licences.</li>
+<li><strong>Updates</strong>: once a day Rivero looks for a newer release on GitHub (turn this off in Settings → About) and offers it on Home; <em>Check for updates</em> in About looks right away. Nothing is downloaded until you tap Update, and Android asks again before installing; your data stays as it is.</li>
 </ul>
 
 <h2 id="backup-restore-lock">Backup, restore, lock</h2>

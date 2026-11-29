@@ -7,6 +7,7 @@ import 'package:rivero/core/engine/allocation_rule.dart';
 import 'package:rivero/core/engine/paycycle.dart';
 import 'package:rivero/core/engine/waterfall_allocator.dart';
 import 'package:rivero/core/plan/plan_transfer_service.dart';
+import 'package:rivero/core/utils/amount_parser.dart';
 
 /// A user-facing validation problem (shown as a message, not a crash).
 class PlanValidationException implements Exception {
@@ -95,6 +96,20 @@ class SalaryPlanService {
         cycleStart != null &&
         lastPlanned != null &&
         lastPlanned.isAtSameMomentAs(cycleStart);
+    // A new cycle's plan categories start from what was already paid toward
+    // them since the salary arrived (or the cycle started): a salary that
+    // lands early is often sent to family or rent before the plan is
+    // applied, and those payments belong to this cycle, not the last one.
+    final paidEarly = sameCycle
+        ? const <String, int>{}
+        : await _planPaymentsSince(
+            salaryTransactionId == null
+                ? cycleStart
+                : (await db.transactionsDao.getTransactionById(
+                        salaryTransactionId,
+                      ))?.transactionTimestamp ??
+                      cycleStart,
+          );
     await db.transaction(() async {
       for (final b in buckets) {
         final amount = allocations[b.id] ?? 0;
@@ -107,7 +122,13 @@ class SalaryPlanService {
             carryOverMinorUnits: Value(
               sameCycle ? b.carryOverMinorUnits : (carryOver ? carryFor(b) : 0),
             ),
-            spentMinorUnits: Value(sameCycle ? b.spentMinorUnits : 0),
+            spentMinorUnits: Value(
+              sameCycle
+                  ? b.spentMinorUnits
+                  : b.role == AccountRole.expense
+                  ? 0
+                  : paidEarly[b.id] ?? 0,
+            ),
             targetMinorUnits: rememberAsDefault && b.role != AccountRole.expense
                 ? Value(amount)
                 : Value(b.targetMinorUnits),
@@ -269,14 +290,42 @@ class SalaryPlanService {
     );
   }
 
+  /// Plan payments (by category) recorded since [since]: counted entries
+  /// filed under a plan category. Empty when [since] is null.
+  Future<Map<String, int>> _planPaymentsSince(DateTime? since) async {
+    if (since == null) return const {};
+    final rows =
+        await (db.select(db.transactions)..where(
+              (t) =>
+                  t.transactionType.equals(TransactionType.planTransfer.name) &
+                  t.allocationBucketId.isNotNull() &
+                  t.transactionTimestamp.isBiggerOrEqualValue(since),
+            ))
+            .get();
+    final out = <String, int>{};
+    for (final t in rows) {
+      if (t.amountMinorUnits >= 0) continue;
+      if (t.transactionState != TransactionState.confirmed &&
+          t.transactionState != TransactionState.reconciled) {
+        continue;
+      }
+      final id = t.allocationBucketId!;
+      out[id] = (out[id] ?? 0) - t.amountMinorUnits;
+    }
+    return out;
+  }
+
   /// A plan-only category (rent, family...) was paid on [on], before Rivero
   /// recorded it: the payment appears in Activity on that day, and the
-  /// category counts as paid. The balance is not changed (it already shows
-  /// the payment). Deleting the entry makes the category unpaid again.
+  /// category counts as paid by [amountMinorUnits] (all of it when null;
+  /// a part, such as one of several transfers to family, otherwise). The
+  /// balance is not changed (it already shows the payment). Deleting the
+  /// entry makes that part unpaid again.
   Future<void> recordPaidOn({
     required String bucketId,
     required String accountId,
     required DateTime on,
+    int? amountMinorUnits,
   }) => db.transaction(() async {
     final b = await db.accountsDao.getBucketById(bucketId);
     if (b == null || b.allocatedMinorUnits <= 0) return;
@@ -284,13 +333,18 @@ class SalaryPlanService {
     if (on.isAfter(now)) {
       throw const PlanValidationException('That date is in the future');
     }
+    final amount =
+        amountMinorUnits ?? b.allocatedMinorUnits - b.spentMinorUnits;
+    if (amount <= 0 || amount > maxAmountMinorUnits) {
+      throw const PlanValidationException('Enter the amount you paid');
+    }
     await db.transactionsDao.insertTransaction(
       TransactionsCompanion(
         // 'import-' = history only: deleting it never touches a balance.
         id: Value('import-paid-${now.microsecondsSinceEpoch}'),
         physicalAccountId: Value(accountId),
         allocationBucketId: Value(bucketId),
-        amountMinorUnits: Value(-b.allocatedMinorUnits),
+        amountMinorUnits: Value(-amount),
         transactionType: const Value(TransactionType.planTransfer),
         transactionState: const Value(TransactionState.reconciled),
         merchant: Value('Plan: ${b.name}'),
@@ -299,7 +353,7 @@ class SalaryPlanService {
         createdAt: Value(now),
       ),
     );
-    await markAlreadyPaid(bucketId);
+    await db.accountsDao.recordBucketSpend(bucketId, amount);
   });
 
   /// True when a new pay cycle has started but its salary was not split yet.

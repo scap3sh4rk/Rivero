@@ -124,6 +124,9 @@ class CardBill {
   /// Spent on the card from the statement day on (paise, >= 0).
   final int nextBill;
 
+  /// Everything the card owes: this bill and what goes on the next one.
+  int get owed => due + nextBill;
+
   /// The due date that passed with this bill unpaid; null when not overdue.
   /// An unpaid bill stays due (and overdue) until it is paid: it never moves
   /// to the next month's deadline.
@@ -250,8 +253,10 @@ class CardBills {
     // the same money.
     final byCard = <String, CardAffordability>{};
     final sharing = <String, List<PhysicalAccount>>{};
+    // Every card is judged against the account that pays it (or, without
+    // one, the money not held for any card): the total is the sum of those
+    // same answers, so it never says "you can pay" while a card is short.
     var covered = 0;
-    var spill = 0; // what payer accounts cannot cover
     var owedTotal = 0;
     for (final MapEntry(key: payer, value: group) in groups.entries) {
       final owed = group.fold<int>(0, (s, c) => s + owedOn(c));
@@ -262,15 +267,8 @@ class CardBills {
         byCard[c.id] = a;
         sharing[c.id] = group;
       }
-      if (payer.isEmpty) {
-        spill += owed;
-      } else {
-        covered += owed < available ? owed : available;
-        spill += owed > available ? owed - available : 0;
-      }
+      covered += owed < available ? owed : available;
     }
-    // Whatever the card accounts cannot cover comes from the other money.
-    covered += spill < pool ? spill : pool;
     return CardBills._(
       byCard,
       payerOf,
@@ -287,7 +285,8 @@ class CardBills {
   /// The account a card's bills are paid from, if one is set.
   final Map<String, PhysicalAccount> payerOf;
 
-  /// Every card together.
+  /// Every card together: what they owe, and what their paying accounts
+  /// cover (each group only from its own account, as [byCard]).
   final CardAffordability all;
 
   /// Per card id: all cards paid from the same account (itself included).
