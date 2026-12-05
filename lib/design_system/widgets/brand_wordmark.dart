@@ -4,8 +4,8 @@ import 'package:rivero/design_system/rivero_tokens.dart';
 /// The app's tagline, shown on the first-run screen.
 const riveroTagline = 'Your Money - In Flow';
 
-/// "Rivero" revealed left to right with a light sweep across it, in the
-/// palette's blues. Plays once per app launch (not on every visit to Home).
+/// "Rivero" in plain white (the theme's text colour on light), revealed left
+/// to right with a soft light-blue sweep that settles to the plain colour. Plays once per app launch (not on every visit to Home).
 class BrandWordmark extends StatefulWidget {
   const BrandWordmark({super.key, this.fontSize = 30});
 
@@ -60,21 +60,17 @@ class _BrandWordmarkState extends State<BrandWordmark>
         final sweep = Curves.easeInOut.transform(
           ((_c.value - 0.25) / 0.75).clamp(0.0, 1.0),
         );
-        final deep = RiveroColors.isLight
-            ? const Color(0xFF0B3D91)
-            : const Color(0xFF2F7FE0);
+        final base = RiveroColors.isLight
+            ? RiveroColors.textPrimary
+            : Colors.white;
+        // The band fades into the base colour as it finishes.
+        final band = Color.lerp(const Color(0xFF9BD3FF), base, sweep)!;
         return ClipRect(
           clipper: _LeftToRight(reveal),
           child: ShaderMask(
             blendMode: BlendMode.srcIn,
             shaderCallback: (r) => LinearGradient(
-              colors: [
-                deep,
-                RiveroColors.accent,
-                const Color(0xFF9BD3FF),
-                RiveroColors.accent,
-                deep,
-              ],
+              colors: [base, base, band, base, base],
               stops: [
                 0,
                 (sweep - 0.2).clamp(0.0, 1.0) * 0.8 + 0.1,
