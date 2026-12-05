@@ -30,21 +30,7 @@ class HomeScreen extends ConsumerWidget {
       backgroundColor: RiveroColors.background,
       appBar: RiveroAppBar(
         title: 'Rivero',
-        titleWidget: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Decoded at its display size with the best filter: crisp edges.
-            Image.asset(
-              'assets/icon/logo.png',
-              width: 38,
-              height: 38,
-              cacheWidth: 152,
-              filterQuality: FilterQuality.high,
-            ),
-            const SizedBox(width: RiveroSpacing.sm),
-            const BrandWordmark(fontSize: 34),
-          ],
-        ),
+        titleWidget: const BrandWordmark(fontSize: 34),
         subtitle: 'Paycycle · ${paycycle.daysRemaining} days left',
         actions: [
           if (kDebugMode)
