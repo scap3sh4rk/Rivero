@@ -270,7 +270,11 @@ void main() {
       tester.widget<Text>(find.byKey(const ValueKey('cards-owed-total'))).data,
       startsWith('Owe ₹'),
     );
-    expect(find.textContaining('Settle by'), findsWidgets);
+    // By when: depends on today's date against the demo card's cycle.
+    expect(
+      find.textContaining(RegExp('Settle by|Overdue since|Nothing due')),
+      findsWidgets,
+    );
     expect(find.textContaining('From '), findsWidgets);
     expect(find.textContaining('limit'), findsNothing);
 

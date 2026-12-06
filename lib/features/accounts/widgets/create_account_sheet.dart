@@ -5,10 +5,12 @@ import 'package:intl/intl.dart';
 import 'package:rivero/core/currency/currency.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/domain/account_group.dart';
+import 'package:rivero/core/domain/card_cycle.dart';
 import 'package:rivero/core/domain/custom_account_types.dart';
 import 'package:rivero/core/providers/app_providers.dart';
 import 'package:rivero/core/storage/media_store.dart';
 import 'package:rivero/core/utils/amount_parser.dart';
+import 'package:rivero/core/utils/currency_formatter.dart';
 import 'package:rivero/design_system/rivero_tokens.dart';
 import 'package:rivero/design_system/widgets/bank_badge.dart';
 import 'package:rivero/design_system/widgets/color_swatch_picker.dart';
@@ -49,8 +51,13 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
   int? _color; // null = automatic colour from the bank name
   String? _imagePath; // stored picture, or a freshly picked temp file
   bool _imageChanged = false;
-  int? _statementDay; // cards: day the statement is generated
-  int? _dueDay; // cards: day the bill is due
+  // Cards: the next statement and the next payment due, as dates. The
+  // cycle repeats on those days each month.
+  DateTime? _nextStatement;
+  DateTime? _nextDue;
+  // Cards, when the next payment is for the bill already generated: how
+  // much of it is still to pay (the rest was spent since).
+  final _billLeftController = TextEditingController();
   String? _billsFrom; // cards: account the bills are paid from
   String _currency = homeCurrency; // bank/cash accounts only
   bool _inNetWorth = true;
@@ -103,8 +110,25 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
       _isLiability = a.isLiability;
       _color = a.colorValue;
       _imagePath = a.imagePath;
-      _statementDay = a.statementDay;
-      _dueDay = a.paymentDueDay;
+      final now = DateTime.now();
+      final cycle = CardCycle.of(
+        statementDay: a.statementDay,
+        paymentDueDay: a.paymentDueDay,
+        now: now,
+      );
+      if (cycle != null) {
+        _nextStatement = cycle.nextStatement;
+        final due = ref.read(cardBillsProvider)[a.id]?.due ?? 0;
+        // A bill still to pay: its due date. Otherwise the coming one's.
+        _nextDue = due > 0
+            ? cycle.lastDue
+            : CardCycle.of(
+                statementDay: a.statementDay,
+                paymentDueDay: a.paymentDueDay,
+                now: cycle.nextStatement,
+              )!.lastDue;
+        if (due > 0) _billLeftController.text = _rupees(due);
+      }
       _billsFrom = a.billsPaidFromAccountId;
       _currency = a.currencyCode;
       _inNetWorth = a.includeInNetWorth;
@@ -173,6 +197,7 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
     _institutionController.dispose();
     _maskController.dispose();
     _balanceController.dispose();
+    _billLeftController.dispose();
     _creditLimitController.dispose();
     _rateController.dispose();
     super.dispose();
@@ -249,8 +274,52 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
     }
   }
 
+  /// The statement before [_nextStatement]: its bill is the one paid by a
+  /// payment date that comes before [_nextStatement].
+  DateTime? get _lastStatement {
+    final n = _nextStatement;
+    if (n == null) return null;
+    final last = DateTime(n.year, n.month, 0).day;
+    return DateTime(n.year, n.month - 1, n.day > last ? last : n.day);
+  }
+
+  /// True when the next payment is for the bill already generated.
+  bool get _paysLastBill =>
+      _nextStatement != null &&
+      _nextDue != null &&
+      _nextDue!.isBefore(_nextStatement!);
+
+  /// Why the two card dates do not make a cycle; null when they do.
+  String? get _cycleError {
+    final s = _nextStatement;
+    final d = _nextDue;
+    if (s == null && d == null) return null;
+    if (s == null || d == null) return 'Pick both dates';
+    if (d == s) return 'The payment date cannot be the statement date';
+    final last = _lastStatement!;
+    final after = DateTime(s.year, s.month + 1, s.day);
+    if (!d.isAfter(last) || !d.isBefore(after)) {
+      return 'Pick the payment date of the bill generated on '
+          '${DateFormat('d MMM').format(last)} or on '
+          '${DateFormat('d MMM').format(s)}';
+    }
+    return null;
+  }
+
+  /// Of a card's [balanceMinorUnits] (negative = owed), what was spent in
+  /// the running cycle: all of it when the last bill is paid, otherwise
+  /// what is left after the bill still to pay.
+  int _unbilled(int balanceMinorUnits) {
+    final owed = balanceMinorUnits < 0 ? -balanceMinorUnits : 0;
+    if (!_paysLastBill) return owed;
+    final t = _billLeftController.text.trim();
+    final bill = t.isEmpty ? owed : parseAmountMinorUnits(t);
+    return owed - (bill > owed ? owed : bill);
+  }
+
   Future<void> _saveAccount() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_isLiability && _cycleError != null) return;
 
     final name = _nameController.text.trim();
     final institution = _institutionController.text.trim();
@@ -295,8 +364,18 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
         isActive: const drift.Value(true),
         isLiability: drift.Value(_isLiability),
         colorValue: drift.Value(_color),
-        statementDay: drift.Value(_isLiability ? _statementDay : null),
-        paymentDueDay: drift.Value(_isLiability ? _dueDay : null),
+        statementDay: drift.Value(_isLiability ? _nextStatement?.day : null),
+        paymentDueDay: drift.Value(_isLiability ? _nextDue?.day : null),
+        // What is owed now, split between the bill already generated (when
+        // the next payment is for it) and this cycle's spends.
+        unbilledMinorUnits: drift.Value(
+          _isLiability && _nextDue != null
+              ? _unbilled(balanceMinorUnits)
+              : null,
+        ),
+        unbilledAsOf: drift.Value(
+          _isLiability && _nextDue != null ? now : null,
+        ),
         billsPaidFromAccountId: drift.Value(_isLiability ? _billsFrom : null),
         // Cards stay in rupees, so a bill is always compared like for like.
         currencyCode: drift.Value(_isLiability ? homeCurrency : _currency),
@@ -383,6 +462,132 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
       _imagePath = path;
       _imageChanged = true;
     });
+  }
+
+  /// Cards: the next statement date and the next payment date, picked on a
+  /// calendar.
+  List<Widget> _cycleFields() {
+    final f = DateFormat('d MMM y');
+    final today = DateUtils.dateOnly(DateTime.now());
+    Future<void> pick({required bool statement}) async {
+      final d = await showDatePicker(
+        context: context,
+        helpText: statement ? 'Next statement date' : 'Next payment due',
+        initialDate: statement
+            ? (_nextStatement ?? today.add(const Duration(days: 1)))
+            : (_nextDue ?? today),
+        // A statement generated today is the last one: the next is ahead.
+        // A payment date can be behind us when that bill is overdue.
+        firstDate: statement
+            ? today.add(const Duration(days: 1))
+            : today.subtract(const Duration(days: 60)),
+        lastDate: today.add(Duration(days: statement ? 62 : 93)),
+      );
+      if (d != null) {
+        setState(() => statement ? _nextStatement = d : _nextDue = d);
+      }
+    }
+
+    final error = _cycleError;
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: ListTile(
+              key: const ValueKey('next-statement'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Next statement'),
+              subtitle: Text(
+                _nextStatement == null
+                    ? 'Pick a date'
+                    : f.format(_nextStatement!),
+              ),
+              onTap: () => pick(statement: true),
+            ),
+          ),
+          Expanded(
+            child: ListTile(
+              key: const ValueKey('next-due'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Next payment due'),
+              subtitle: Text(
+                _nextDue == null ? 'Pick a date' : f.format(_nextDue!),
+              ),
+              onTap: () => pick(statement: false),
+            ),
+          ),
+        ],
+      ),
+      Text(
+        error ??
+            'Already paid the last bill? Pick the due date of the coming '
+                'one. The cycle repeats every month.',
+        key: const ValueKey('cycle-hint'),
+        style: RiveroTypography.bodySmall.copyWith(
+          color: error == null ? null : RiveroColors.danger,
+        ),
+      ),
+    ];
+  }
+
+  /// Cards: which bill the outstanding belongs to. When the next payment is
+  /// for the bill already generated, asks how much of it is still to pay;
+  /// the rest goes on the next statement.
+  List<Widget> _outstandingSplit() {
+    if (_nextStatement == null || _nextDue == null || _cycleError != null) {
+      return const [];
+    }
+    final f = DateFormat('d MMM');
+    const money = CurrencyFormatter.format;
+    final balance = parseAmountMinorUnits(
+      _balanceController.text.trim().replaceAll('-', ''),
+    );
+    if (!_paysLastBill) {
+      return [
+        const SizedBox(height: RiveroSpacing.xs),
+        Text(
+          'Last bill paid: ${money(balance)} goes on the '
+          '${f.format(_nextStatement!)} statement, due '
+          '${f.format(_nextDue!)}.',
+          key: const ValueKey('outstanding-split'),
+          style: RiveroTypography.bodySmall,
+        ),
+      ];
+    }
+    final t = _billLeftController.text.trim();
+    final bill = t.isEmpty ? balance : parseAmountMinorUnits(t);
+    final rest = balance - (bill > balance ? balance : bill);
+    return [
+      const SizedBox(height: RiveroSpacing.md),
+      Text(
+        'Still to pay on the ${f.format(_lastStatement!)} bill (₹)',
+        style: RiveroTypography.labelSmall,
+      ),
+      const SizedBox(height: RiveroSpacing.xs),
+      TextFormField(
+        key: const ValueKey('bill-left'),
+        controller: _billLeftController,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        style: RiveroTypography.bodyLarge,
+        decoration: InputDecoration(
+          prefixText: '₹ ',
+          hintText: _rupees(balance),
+          helperText: 'Due ${f.format(_nextDue!)}. Empty = all of it.',
+        ),
+        validator: (v) {
+          final b = parseAmountMinorUnits((v ?? '').trim());
+          return b > balance ? 'More than the card owes' : null;
+        },
+        onChanged: (_) => setState(() {}),
+      ),
+      const SizedBox(height: RiveroSpacing.xs),
+      Text(
+        '${money(rest)} spent since goes on the '
+        '${f.format(_nextStatement!)} statement.',
+        key: const ValueKey('outstanding-split'),
+        style: RiveroTypography.bodySmall,
+      ),
+    ];
   }
 
   /// Fixed deposit details: rate, opened on, matures on, and what it will
@@ -708,40 +913,7 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
                       },
                     ),
                     const SizedBox(height: RiveroSpacing.md),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: PickerField<int>(
-                            key: const ValueKey('statement-day'),
-                            label: 'Statement on',
-                            value: _statementDay,
-                            options: [
-                              for (var d = 1; d <= 31; d++)
-                                PickerOption(d, 'Day $d'),
-                            ],
-                            onChanged: (v) => setState(() => _statementDay = v),
-                          ),
-                        ),
-                        const SizedBox(width: RiveroSpacing.md),
-                        Expanded(
-                          child: PickerField<int>(
-                            key: const ValueKey('due-day'),
-                            label: 'Payment due on',
-                            value: _dueDay,
-                            options: [
-                              for (var d = 1; d <= 31; d++)
-                                PickerOption(d, 'Day $d'),
-                            ],
-                            onChanged: (v) => setState(() => _dueDay = v),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: RiveroSpacing.xs),
-                    Text(
-                      'Each card has its own billing cycle',
-                      style: RiveroTypography.bodySmall,
-                    ),
+                    ..._cycleFields(),
                     const SizedBox(height: RiveroSpacing.md),
                     PickerField<String>(
                       key: const ValueKey('bills-paid-from'),
@@ -785,7 +957,9 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
                         prefixText: '₹ ',
                         hintText: '0.00',
                       ),
+                      onChanged: (_) => setState(() {}),
                     ),
+                    ..._outstandingSplit(),
                   ] else ...[
                     PickerField<String>(
                       key: const ValueKey('account-currency'),

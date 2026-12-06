@@ -137,16 +137,13 @@ class LedgerService {
                     ),
               ))
               .get();
+      spent = spentThisCycle(card, since, cycle);
       for (final t in since) {
-        if (historyOnly(t) ||
-            t.transactionType == TransactionType.balanceAdjustment ||
-            (t.transactionState != TransactionState.confirmed &&
-                t.transactionState != TransactionState.reconciled)) {
-          continue;
-        }
-        if (t.amountMinorUnits < 0) {
-          spent -= t.amountMinorUnits;
-        } else {
+        if (t.amountMinorUnits > 0 &&
+            !historyOnly(t) &&
+            t.transactionType != TransactionType.balanceAdjustment &&
+            (t.transactionState == TransactionState.confirmed ||
+                t.transactionState == TransactionState.reconciled)) {
           paid += t.amountMinorUnits;
         }
       }

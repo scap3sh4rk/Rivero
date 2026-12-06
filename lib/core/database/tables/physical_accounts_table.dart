@@ -33,6 +33,14 @@ class PhysicalAccounts extends Table {
   IntColumn get statementDay => integer().nullable()();
   IntColumn get paymentDueDay => integer().nullable()();
 
+  /// Credit cards: how much of what the card owed was spent in the cycle
+  /// running on [unbilledAsOf] (not yet on a statement), as the user said
+  /// when setting the card up. Until that cycle's statement it counts as
+  /// spent since the statement, so a bill paid before Rivero knew of it is
+  /// not asked for again. Null = not said.
+  IntColumn get unbilledMinorUnits => integer().nullable()();
+  DateTimeColumn get unbilledAsOf => dateTime().nullable()();
+
   /// Credit cards: the account their bills are paid from, when the user
   /// keeps card money apart (e.g. moves each card spend to a separate
   /// account). Money already there is not taken from spending money again.

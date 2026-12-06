@@ -152,21 +152,12 @@ class CardBill {
         paymentDueDay: c.paymentDueDay,
         now: now,
       );
-      var spent = 0;
-      if (cycle != null) {
-        for (final t in transactions) {
-          if (t.physicalAccountId != c.id ||
-              t.amountMinorUnits >= 0 ||
-              t.transactionType == TransactionType.balanceAdjustment ||
-              LedgerService.historyOnly(t) ||
-              t.transactionTimestamp.isBefore(cycle.lastStatement) ||
-              (t.transactionState != TransactionState.confirmed &&
-                  t.transactionState != TransactionState.reconciled)) {
-            continue;
-          }
-          spent += rates.toHome(-t.amountMinorUnits, c.currencyCode);
-        }
-      }
+      final spent = cycle == null
+          ? 0
+          : rates.toHome(
+              spentThisCycle(c, transactions, cycle),
+              c.currencyCode,
+            );
       final due = owed > spent ? owed - spent : 0;
       final today = DateTime(now.year, now.month, now.day);
       out[c.id] = CardBill(
@@ -179,6 +170,37 @@ class CardBill {
     }
     return out;
   }
+}
+
+/// Spent on [card] in its current cycle (from [cycle]'s statement on), in
+/// the card's currency. When the user set the card up during this cycle,
+/// what they said was spent in it then, plus spends recorded after;
+/// otherwise every spend since the statement. Only entries that count
+/// (accepted, not history imports, not balance updates) are used.
+int spentThisCycle(
+  PhysicalAccount card,
+  Iterable<LedgerTransaction> transactions,
+  CardCycle cycle,
+) {
+  final asOf = card.unbilledAsOf;
+  final told = asOf != null && !asOf.isBefore(cycle.lastStatement);
+  var spent = told ? (card.unbilledMinorUnits ?? 0) : 0;
+  for (final t in transactions) {
+    if (t.physicalAccountId != card.id ||
+        t.amountMinorUnits >= 0 ||
+        t.transactionType == TransactionType.balanceAdjustment ||
+        LedgerService.historyOnly(t) ||
+        (t.transactionState != TransactionState.confirmed &&
+            t.transactionState != TransactionState.reconciled) ||
+        // Spends up to the moment the user said are inside what they said.
+        (told
+            ? !t.transactionTimestamp.isAfter(asOf)
+            : t.transactionTimestamp.isBefore(cycle.lastStatement))) {
+      continue;
+    }
+    spent -= t.amountMinorUnits;
+  }
+  return spent;
 }
 
 /// Whether the money you hold covers what cards need next.
