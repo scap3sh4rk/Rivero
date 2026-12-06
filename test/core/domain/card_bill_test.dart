@@ -183,4 +183,74 @@ void main() {
       expect(b.nextBill, 400000);
     },
   );
+
+  test(
+    'set up between the statement and the due date with the last bill '
+    'already paid: what it owes goes on the next bill, nothing is due',
+    () async {
+      // On 1 Dec the user says the card owes ₹10,000, all spent since the
+      // 21 Nov statement (that bill was paid on the 21st, before Rivero).
+      await (db.update(
+        db.physicalAccounts,
+      )..where((a) => a.id.equals('card'))).write(
+        PhysicalAccountsCompanion(
+          unbilledMinorUnits: const Value(1000000),
+          unbilledAsOf: Value(DateTime(2026, 12, 1, 9)),
+        ),
+      );
+      var b = await billOn(DateTime(2026, 12, 5));
+      expect(b.due, 0);
+      expect(b.nextBill, 1000000);
+      expect(b.overdueSince, isNull);
+      // A spend after that: still the next bill.
+      await db.transactionsDao.insertTransaction(
+        TransactionsCompanion(
+          id: const Value('later'),
+          physicalAccountId: const Value('card'),
+          amountMinorUnits: const Value(-50000),
+          transactionType: const Value(TransactionType.creditCardPurchase),
+          transactionState: const Value(TransactionState.confirmed),
+          merchant: const Value('Shop'),
+          category: const Value('Food'),
+          transactionTimestamp: Value(DateTime(2026, 12, 3)),
+          createdAt: Value(DateTime(2026, 12, 3)),
+        ),
+      );
+      await db.accountsDao.setKnownBalance(
+        'card',
+        -1050000,
+        DateTime(2026, 12, 3),
+      );
+      b = await billOn(DateTime(2026, 12, 6));
+      expect(b.due, 0);
+      expect(b.nextBill, 1050000);
+      // Once the 21 Dec statement is out, all of it is that bill.
+      b = await billOn(DateTime(2026, 12, 22));
+      expect(b.due, 1050000);
+      expect(b.nextBill, 0);
+    },
+  );
+
+  test('set up before the due date with part of the last bill unpaid: only '
+      'that part is due', () async {
+    // Owes ₹10,000: ₹4,000 still to pay on the 21 Nov bill, ₹6,000 spent
+    // since. Spends recorded before that moment are inside what was said.
+    await (db.update(
+      db.physicalAccounts,
+    )..where((a) => a.id.equals('card'))).write(
+      PhysicalAccountsCompanion(
+        unbilledMinorUnits: const Value(600000),
+        unbilledAsOf: Value(DateTime(2026, 11, 28)),
+      ),
+    );
+    final b = await billOn(DateTime(2026, 12, 2));
+    expect(b.due, 400000);
+    expect(b.nextBill, 600000);
+    // Paid by the statement: the statement amount less the payment.
+    final ledger = LedgerService(db);
+    await ledger.setStatementAmount('card', 900000, now: DateTime(2026, 12, 2));
+    final after = await billOn(DateTime(2026, 12, 2));
+    expect(after.due, 900000);
+    expect(after.nextBill, 600000);
+  });
 }

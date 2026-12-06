@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/database/database_seeder.dart';
+import 'package:rivero/core/domain/card_cycle.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/providers/app_providers.dart';
 import 'package:rivero/design_system/widgets/bank_badge.dart';
@@ -347,6 +348,82 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
   });
+
+  testWidgets(
+    'a card takes its next statement and payment dates from a calendar, '
+    'and splits what it owes between the bill and the next one',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(db)],
+          child: const MaterialApp(home: Scaffold(body: CreateAccountSheet())),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byType(TextFormField).at(0), 'Slice');
+      await tester.enterText(find.byType(TextFormField).at(1), 'Slice');
+      await tester.ensureVisible(find.byType(Switch).first);
+      await tester.tap(find.byType(Switch).first);
+      await tester.pump();
+      // name, bank, digits, credit limit, outstanding
+      await tester.enterText(find.byType(TextFormField).at(3), '50000');
+      await tester.enterText(find.byType(TextFormField).at(4), '10000');
+
+      Future<void> acceptDate(String key) async {
+        await tester.ensureVisible(find.byKey(ValueKey(key)));
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('OK'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      // Next statement tomorrow; next payment today: the payment is for the
+      // bill already generated, so Rivero asks what is left on it.
+      await acceptDate('next-statement');
+      await acceptDate('next-due');
+      final today = DateUtils.dateOnly(DateTime.now());
+      final tomorrow = today.add(const Duration(days: 1));
+      expect(find.byKey(const ValueKey('bill-left')), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('bill-left')), '4000');
+      await tester.pump();
+      expect(
+        find.textContaining('6,000.00 spent since goes on the'),
+        findsOneWidget,
+      );
+
+      await tester.ensureVisible(find.text('Add account').last);
+      await tester.tap(find.text('Add account').last);
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final card = (await tester.runAsync(
+        () => db.select(db.physicalAccounts).get(),
+      ))!.firstWhere((a) => a.name == 'Slice');
+      expect(card.statementDay, tomorrow.day);
+      expect(card.paymentDueDay, today.day);
+      expect(card.balanceMinorUnits, -1000000);
+      expect(card.unbilledMinorUnits, 600000);
+      final bill = CardBill.of(
+        accounts: [card],
+        transactions: const [],
+        now: DateTime.now(),
+      )[card.id]!;
+      expect(bill.due, 400000);
+      expect(bill.nextBill, 600000);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 50));
+    },
+  );
 
   testWidgets('an account can take one of the bank icons already added', (
     tester,

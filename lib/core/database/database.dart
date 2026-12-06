@@ -84,7 +84,7 @@ class RiveroDatabase extends _$RiveroDatabase {
   }
 
   @override
-  int get schemaVersion => 16;
+  int get schemaVersion => 17;
 
   @override
   MigrationStrategy get migration {
@@ -185,6 +185,13 @@ class RiveroDatabase extends _$RiveroDatabase {
             'UPDATE physical_accounts SET can_pay_card_bills = 0 '
             "WHERE account_type IN ('Fixed Deposit', 'Investment / Demat')",
           );
+        }
+        if (from < 17) {
+          await m.addColumn(
+            physicalAccounts,
+            physicalAccounts.unbilledMinorUnits,
+          );
+          await m.addColumn(physicalAccounts, physicalAccounts.unbilledAsOf);
         }
       },
       beforeOpen: (details) async {
