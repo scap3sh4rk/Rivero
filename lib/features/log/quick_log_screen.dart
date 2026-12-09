@@ -8,7 +8,6 @@ import 'package:intl/intl.dart';
 import 'package:rivero/core/currency/currency.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/domain/account_role.dart';
-import 'package:rivero/core/domain/card_cycle.dart';
 import 'package:rivero/core/domain/custom_account_types.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/providers/app_providers.dart';
@@ -459,31 +458,6 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
       },
     ]);
     final accountTint = account == null ? null : accountColor(account);
-    // On a card's statement day (and the day after) a spend logged late
-    // decides the bill: say so, so it is given the day it happened.
-    final cycle = account != null && account.isLiability
-        ? CardCycle.of(
-            statementDay: account.statementDay,
-            paymentDueDay: account.paymentDueDay,
-            now: DateTime.now(),
-          )
-        : null;
-    final sinceStatement = cycle == null
-        ? null
-        : DateUtils.dateOnly(DateTime.now())
-              .difference(cycle.lastStatement)
-              .inDays;
-    final dayHint =
-        !_income &&
-            _day == null &&
-            sinceStatement != null &&
-            sinceStatement <= 1
-        ? 'A new bill started on '
-              '${DateFormat('d MMM').format(cycle!.lastStatement)}. Spent '
-              'before that? Tap Today and pick the day, so it goes on the '
-              'bill due ${DateFormat('d MMM').format(cycle.lastDue)}.'
-        : null;
-
     return Scaffold(
       backgroundColor: RiveroColors.background,
       appBar: RiveroAppBar(
@@ -716,20 +690,6 @@ class _QuickLogScreenState extends ConsumerState<QuickLogScreen>
                       ),
                     ),
                   ],
-                ),
-              ),
-            if (dayHint != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  RiveroSpacing.lg,
-                  0,
-                  RiveroSpacing.lg,
-                  RiveroSpacing.sm,
-                ),
-                child: Text(
-                  dayHint,
-                  key: const ValueKey('statement-day-hint'),
-                  style: RiveroTypography.bodySmall,
                 ),
               ),
             AnimatedSize(

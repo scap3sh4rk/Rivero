@@ -392,10 +392,8 @@ void main() {
       expect(find.byKey(const ValueKey('bill-left')), findsOneWidget);
       await tester.enterText(find.byKey(const ValueKey('bill-left')), '4000');
       await tester.pump();
-      expect(
-        find.textContaining('6,000.00 spent since goes on the'),
-        findsOneWidget,
-      );
+      // Just the fields: no sentences about which statement gets what.
+      expect(find.textContaining('goes on the'), findsNothing);
 
       await tester.ensureVisible(find.text('Add account').last);
       await tester.tap(find.text('Add account').last);
@@ -418,7 +416,7 @@ void main() {
         now: DateTime.now(),
       )[card.id]!;
       expect(bill.due, 400000);
-      expect(bill.nextBill, 600000);
+      expect(bill.unbilled, 600000);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(milliseconds: 50));
@@ -535,15 +533,21 @@ void main() {
     // like the card itself says (the salary account does not count).
     expect(text('cards-due'), contains('₹5,108.00 due'));
     expect(text('cards-due'), contains('short by ₹151.77'));
-    expect(text('next-bill-Slice CC'), startsWith('₹341.00 spent since'));
+    // This cycle's spends, beside the bill; no sentence about the next one.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('this-cycle-Slice CC')),
+        matching: find.text('₹341.00'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('goes on the'), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
   });
 
-  testWidgets('a paid card bill is marked paid from the card page', (
-    tester,
-  ) async {
+  testWidgets('a card payment is recorded from the card page', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -588,9 +592,24 @@ void main() {
     }
 
     await settle();
-    await tester.tap(find.byKey(const ValueKey('mark-bill-paid')));
+    await tester.tap(find.byKey(const ValueKey('record-payment')));
     await settle();
-    // Paid from the card's paying account (the first choice here).
+    // More than the card owes cannot be recorded.
+    await tester.enterText(
+      find.byKey(const ValueKey('bill-paid-amount')),
+      '3001',
+    );
+    await tester.pump();
+    expect(find.textContaining('More than the card owes'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('bill-paid-save')))
+          .onPressed,
+      isNull,
+    );
+    // The bill due now, paid from the card's paying account (first choice).
+    await tester.tap(find.byKey(const ValueKey('pay-due')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('bill-paid-save')));
     await settle();
     await settle();
@@ -599,7 +618,56 @@ void main() {
     ))!.balanceMinorUnits;
     expect(await bal('Card'), 0);
     expect(await bal('Savings'), 700000);
-    expect(find.byKey(const ValueKey('mark-bill-paid')), findsNothing);
+    expect(find.byKey(const ValueKey('record-payment')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets('big amounts shrink to fit on a phone-width Accounts page', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final mem = RiveroDatabase.memory();
+    addTearDown(mem.close);
+    final at = DateTime(2026, 11);
+    await tester.runAsync(() async {
+      Future<void> acc(String id, int bal, {bool card = false}) =>
+          mem.accountsDao.upsertPhysicalAccount(
+            PhysicalAccountsCompanion(
+              id: Value(id),
+              name: Value('$id with a long name'),
+              institution: const Value('HDFC Bank'),
+              accountMask: const Value('1234'),
+              balanceMinorUnits: Value(bal),
+              isLiability: Value(card),
+              creditLimitMinorUnits: Value(card ? 99999999900 : 0),
+              statementDay: Value(card ? 21 : null),
+              paymentDueDay: Value(card ? 5 : null),
+              createdAt: Value(at),
+              updatedAt: Value(at),
+            ),
+          );
+      await acc('Savings', 12345678900);
+      await acc('Card', -12345678900, card: true);
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [databaseProvider.overrideWithValue(mem)],
+        child: const MaterialApp(home: AccountsScreen()),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    // No overflow stripes: every amount fits its space.
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('due-Card')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));

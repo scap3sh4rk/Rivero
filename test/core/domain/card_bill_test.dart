@@ -94,7 +94,7 @@ void main() {
   test('the bill leaves out what was spent from the statement day', () async {
     final b = await billOn(DateTime(2026, 11, 26));
     expect(b.due, 600000); // ₹10,000 − ₹4,000 spent since 21 Nov
-    expect(b.nextBill, 400000);
+    expect(b.unbilled, 400000);
     expect(b.overdueSince, isNull);
   });
 
@@ -143,7 +143,7 @@ void main() {
       );
       final b = await billOn(DateTime(2026, 12, 7));
       expect(b.due, 0);
-      expect(b.nextBill, 400000);
+      expect(b.unbilled, 400000);
       expect(b.overdueSince, isNull);
       final plan = await replanReminders(
         db,
@@ -155,34 +155,105 @@ void main() {
   );
 
   test(
-    "the statement's amount: the bill follows it, less what was paid",
+    "Update card: the card app's outstanding and due now replace Rivero's",
     () async {
-      // Rivero's own figure is off (a fee it never saw): the statement of
-      // 21 Nov says ₹4,500. Since then: ₹1,000 paid, and the setUp's spends
-      // (₹3,000 on 21 Nov, ₹1,000 on 25 Nov) go on the next bill.
-      await db.transactionsDao.insertTransaction(
-        TransactionsCompanion(
-          id: const Value('paid'),
-          physicalAccountId: const Value('card'),
-          amountMinorUnits: const Value(100000),
-          transactionType: const Value(TransactionType.creditCardSettlement),
-          transactionState: const Value(TransactionState.confirmed),
-          merchant: const Value('Card bill paid'),
-          category: const Value('Card bill'),
-          transactionTimestamp: Value(DateTime(2026, 11, 24)),
-          createdAt: Value(DateTime(2026, 11, 24)),
-        ),
+      // A fee Rivero never saw: the card app says ₹8,000 owed, ₹5,000 of
+      // it the 21 Nov bill.
+      final ledger = LedgerService(db);
+      await ledger.updateCard(
+        'card',
+        outstandingMinorUnits: 800000,
+        dueNowMinorUnits: 500000,
+        now: DateTime(2026, 11, 26),
       );
-      await LedgerService(db)
-          .setStatementAmount('card', 450000, now: DateTime(2026, 11, 26));
       final card = (await db.accountsDao.getPhysicalAccountById('card'))!;
-      // Owes: ₹4,500 − ₹1,000 paid + ₹4,000 spent since = ₹7,500.
-      expect(card.balanceMinorUnits, -750000);
+      expect(card.balanceMinorUnits, -800000);
       final b = await billOn(DateTime(2026, 11, 26));
-      expect(b.due, 350000); // the statement less what was paid
-      expect(b.nextBill, 400000);
+      expect(b.due, 500000);
+      expect(b.unbilled, 300000);
+      expect(
+        () => ledger.updateCard(
+          'card',
+          outstandingMinorUnits: 100000,
+          dueNowMinorUnits: 200000,
+        ),
+        throwsArgumentError,
+      );
     },
   );
+
+  test('payments lower the bill first; after it, they settle this cycle early; '
+      'never more than the card owes', () async {
+    final ledger = LedgerService(db);
+    // Owes ₹10,000: the ₹6,000 bill and ₹4,000 spent since 21 Nov.
+    await ledger.payCardBill(
+      cardId: 'card',
+      amountMinorUnits: 600000,
+      fromAccountId: 'bank',
+    );
+    var b = await billOn(DateTime(2026, 11, 26));
+    expect(b.due, 0);
+    expect(b.unbilled, 400000);
+    // ₹1,000 paid early: the coming bill drops, the spends stay.
+    await ledger.payCardBill(
+      cardId: 'card',
+      amountMinorUnits: 100000,
+      fromAccountId: 'bank',
+    );
+    b = await billOn(DateTime(2026, 11, 26));
+    expect(b.due, 0);
+    expect(b.unbilled, 300000);
+    expect(b.spent, 400000);
+    expect(b.settledEarly, 100000);
+    expect(
+      () => ledger.payCardBill(
+        cardId: 'card',
+        amountMinorUnits: 300001,
+        fromAccountId: 'bank',
+      ),
+      throwsArgumentError,
+    );
+    final bank = (await db.accountsDao.getPhysicalAccountById('bank'))!;
+    expect(bank.balanceMinorUnits, 5000000 - 700000);
+  });
+
+  test(
+    "a bill left unpaid is part of the next statement, as on the bank's",
+    () async {
+      // Nothing paid: on 22 Dec the 21 Dec statement asks for all ₹10,000,
+      // due 5 Jan.
+      final b = await billOn(DateTime(2026, 12, 22));
+      expect(b.due, 1000000);
+      expect(b.unbilled, 0);
+      expect(b.overdueSince, isNull);
+    },
+  );
+
+  test('spends per billing cycle, newest first', () async {
+    final cycle = CardCycle.of(
+      statementDay: 21,
+      paymentDueDay: 5,
+      now: DateTime(2026, 12, 2),
+    )!;
+    final windows = cycleWindows(cycle, 3);
+    expect(windows.map((w) => w.start), [
+      DateTime(2026, 11, 21),
+      DateTime(2026, 10, 21),
+      DateTime(2026, 9, 21),
+    ]);
+    expect(windows.first.end, DateTime(2026, 12, 21));
+    final card = (await db.accountsDao.getPhysicalAccountById('card'))!;
+    final by = spendsByCycle(
+      card,
+      await db.select(db.transactions).get(),
+      windows,
+    );
+    // 21 Nov and 25 Nov; 20 Nov was the October cycle. A balance update and
+    // an entry waiting for Accept never count.
+    expect(by[windows[0]], 400000);
+    expect(by[windows[1]], 200000);
+    expect(by[windows[2]], 0);
+  });
 
   test(
     'set up between the statement and the due date with the last bill '
@@ -200,7 +271,7 @@ void main() {
       );
       var b = await billOn(DateTime(2026, 12, 5));
       expect(b.due, 0);
-      expect(b.nextBill, 1000000);
+      expect(b.unbilled, 1000000);
       expect(b.overdueSince, isNull);
       // A spend after that: still the next bill.
       await db.transactionsDao.insertTransaction(
@@ -223,11 +294,11 @@ void main() {
       );
       b = await billOn(DateTime(2026, 12, 6));
       expect(b.due, 0);
-      expect(b.nextBill, 1050000);
+      expect(b.unbilled, 1050000);
       // Once the 21 Dec statement is out, all of it is that bill.
       b = await billOn(DateTime(2026, 12, 22));
       expect(b.due, 1050000);
-      expect(b.nextBill, 0);
+      expect(b.unbilled, 0);
     },
   );
 
@@ -245,12 +316,16 @@ void main() {
     );
     final b = await billOn(DateTime(2026, 12, 2));
     expect(b.due, 400000);
-    expect(b.nextBill, 600000);
-    // Paid by the statement: the statement amount less the payment.
-    final ledger = LedgerService(db);
-    await ledger.setStatementAmount('card', 900000, now: DateTime(2026, 12, 2));
+    expect(b.unbilled, 600000);
+    // The card app later says ₹15,000 owed, ₹9,000 of it due now.
+    await LedgerService(db).updateCard(
+      'card',
+      outstandingMinorUnits: 1500000,
+      dueNowMinorUnits: 900000,
+      now: DateTime(2026, 12, 2),
+    );
     final after = await billOn(DateTime(2026, 12, 2));
     expect(after.due, 900000);
-    expect(after.nextBill, 600000);
+    expect(after.unbilled, 600000);
   });
 }

@@ -39,6 +39,26 @@ class AccountDetailScreen extends ConsumerWidget {
     WidgetRef ref,
     PhysicalAccount a,
   ) async {
+    if (_isCard(a)) {
+      final bill = ref.read(cardBillsProvider)[a.id];
+      final r = await showDialog<({int outstanding, int due})>(
+        context: context,
+        builder: (_) => _UpdateCardDialog(
+          card: a,
+          outstanding: -a.balanceMinorUnits < 0 ? 0 : -a.balanceMinorUnits,
+          due: bill?.due ?? 0,
+        ),
+      );
+      if (r == null) return;
+      await ref
+          .read(ledgerServiceProvider)
+          .updateCard(
+            a.id,
+            outstandingMinorUnits: r.outstanding,
+            dueNowMinorUnits: r.due,
+          );
+      return;
+    }
     final current = a.isLiability ? -a.balanceMinorUnits : a.balanceMinorUnits;
     String shown(int v) => v % 100 == 0
         ? '${v ~/ 100}'
@@ -206,77 +226,47 @@ class AccountDetailScreen extends ConsumerWidget {
                       if (account.isLiability &&
                           account.creditLimitMinorUnits > 0)
                         Text(
-                          '${money(account.creditLimitMinorUnits)} limit',
+                          'Limit ${money(account.creditLimitMinorUnits)} · '
+                          'Available ${money(account.creditLimitMinorUnits + account.balanceMinorUnits < 0 ? 0 : account.creditLimitMinorUnits + account.balanceMinorUnits)}',
+                          key: const ValueKey('card-limit'),
                           style: RiveroTypography.bodySmall,
                         ),
-                      if (payer != null) ...[
-                        const SizedBox(height: RiveroSpacing.xs),
-                        Text(
-                          // Is the money kept for this card's bill enough?
-                          'Paid from ${payer.name}, which holds '
-                          '${money(payer.balanceMinorUnits)}'
-                          '${afford == null
-                              ? ''
-                              : afford.owed == 0
-                              ? ' · no bill due now'
-                              : afford.canPay
-                              ? ' · enough for the ${money(afford.owed)} bill'
-                              : ' · ${money(afford.shortBy)} short for the '
-                                    '${money(afford.owed)} bill'}',
-                          key: const ValueKey('card-payer'),
-                          style: RiveroTypography.bodySmall.copyWith(
-                            color: afford?.canPay ?? true
-                                ? RiveroColors.success
-                                : RiveroColors.warning,
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
               ],
             ),
           ),
-          // A card's bill: mark it paid (it then stops asking).
-          if (account.isLiability &&
-              (ref.watch(cardBillsProvider)[account.id]?.due ?? 0) > 0) ...[
+          if (_isCard(account)) ...[
             const SizedBox(height: RiveroSpacing.md),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: FilledButton.icon(
-                key: const ValueKey('mark-bill-paid'),
-                onPressed: () => _markBillPaid(
-                  context,
-                  ref,
-                  account,
-                  ref.watch(cardBillsProvider)[account.id]!.due,
-                  all,
-                ),
-                style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                icon: const Icon(Icons.check_circle_outline_rounded),
-                label: Text(
-                  'Mark the ${money(ref.watch(cardBillsProvider)[account.id]!.due)} bill paid',
+            _CardTiles(
+              card: account,
+              bill: ref.watch(cardBillsProvider)[account.id],
+              afford: afford,
+              payer: payer,
+              money: money,
+            ),
+            if (account.balanceMinorUnits < 0) ...[
+              const SizedBox(height: RiveroSpacing.md),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton.icon(
+                  key: const ValueKey('record-payment'),
+                  onPressed: () => _recordPayment(
+                    context,
+                    ref,
+                    account,
+                    ref.read(cardBillsProvider)[account.id]?.due ?? 0,
+                    all,
+                  ),
+                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                  icon: const Icon(Icons.payments_outlined),
+                  label: const Text('Record payment'),
                 ),
               ),
-            ),
+            ],
           ],
-          // The bank's statement differs (a fee, interest, a payment Rivero
-          // missed): use the statement's amount for the bill.
-          if (account.isLiability &&
-              !StandardAccountTypes.isLongTermDebt(account.accountType))
-            Center(
-              child: TextButton(
-                key: const ValueKey('statement-amount'),
-                onPressed: () => _useStatementAmount(
-                  context,
-                  ref,
-                  account,
-                  ref.read(cardBillsProvider)[account.id]?.due ?? 0,
-                ),
-                child: const Text('My statement says a different amount'),
-              ),
-            ),
           if (mandates.isNotEmpty) ...[
             const SizedBox(height: RiveroSpacing.xl),
             Text(
@@ -308,95 +298,255 @@ class AccountDetailScreen extends ConsumerWidget {
             txns.isEmpty ? 'No transactions yet' : 'Transactions',
             style: RiveroTypography.titleMedium,
           ),
-          for (final t in txns)
-            ActivityRow(
-              t,
-              privacy: privacy,
-              showAccount: false,
-              tint: t.amountMinorUnits > 0
-                  ? RiveroColors.success
-                  : categoryColor(t.category, categories),
-            ),
+          ...() {
+            final cycle = _isCard(account)
+                ? CardCycle.of(
+                    statementDay: account.statementDay,
+                    paymentDueDay: account.paymentDueDay,
+                    now: DateTime.now(),
+                  )
+                : null;
+            final windows = cycle == null
+                ? const <CycleWindow>[]
+                : cycleWindows(cycle, 24);
+            final spent = spendsByCycle(account, txns, windows);
+            final f = DateFormat('d MMM');
+            CycleWindow? shown;
+            var started = false;
+            return [
+              for (final t in txns) ...[
+                if (cycle != null &&
+                    (!started ||
+                        windowOf(windows, t.transactionTimestamp) != shown))
+                  () {
+                    started = true;
+                    shown = windowOf(windows, t.transactionTimestamp);
+                    final w = shown;
+                    return Padding(
+                      key: ValueKey(
+                        'cycle-head-${w?.start.toIso8601String() ?? 'earlier'}',
+                      ),
+                      padding: const EdgeInsets.only(
+                        top: RiveroSpacing.md,
+                        bottom: RiveroSpacing.xs,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              w == null
+                                  ? 'Earlier'
+                                  : '${f.format(w.start)} – '
+                                        '${f.format(w.end.subtract(const Duration(days: 1)))}',
+                              style: RiveroTypography.labelSmall,
+                            ),
+                          ),
+                          if (w != null)
+                            Text(
+                              '${money(spent[w]!)} spent',
+                              style: RiveroTypography.labelSmall,
+                            ),
+                        ],
+                      ),
+                    );
+                  }(),
+                ActivityRow(
+                  t,
+                  privacy: privacy,
+                  showAccount: false,
+                  tint: t.amountMinorUnits > 0
+                      ? RiveroColors.success
+                      : categoryColor(t.category, categories),
+                ),
+              ],
+            ];
+          }(),
         ],
       ),
     );
   }
 }
 
-/// What the card's statement says is due; the bill and what the card owes
-/// follow it (see LedgerService.setStatementAmount).
-Future<void> _useStatementAmount(
-  BuildContext context,
-  WidgetRef ref,
-  PhysicalAccount card,
-  int due,
-) async {
-  final amount = await showDialog<int>(
-    context: context,
-    builder: (_) => _StatementDialog(card: card, due: due),
-  );
-  if (amount == null) return;
-  await ref.read(ledgerServiceProvider).setStatementAmount(card.id, amount);
-  if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${card.name}: the bill now follows your statement'),
+/// A credit card (not a loan): it has a billing cycle and bills.
+bool _isCard(PhysicalAccount a) =>
+    a.isLiability && !StandardAccountTypes.isLongTermDebt(a.accountType);
+
+String _amountText(int v) => v % 100 == 0
+    ? '${v ~/ 100}'
+    : '${v ~/ 100}.${(v % 100).toString().padLeft(2, '0')}';
+
+/// Due now and this cycle, side by side. Amounts shrink to fit, never cut.
+class _CardTiles extends StatelessWidget {
+  const _CardTiles({
+    required this.card,
+    required this.bill,
+    required this.afford,
+    required this.payer,
+    required this.money,
+  });
+
+  final PhysicalAccount card;
+  final CardBill? bill;
+  final CardAffordability? afford;
+  final PhysicalAccount? payer;
+  final String Function(int) money;
+
+  Widget _tile(Key key, String label, int value, List<Widget> lines) =>
+      Expanded(
+        child: RiveroCard(
+          key: key,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: RiveroTypography.labelSmall),
+              const SizedBox(height: RiveroSpacing.xs),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  money(value),
+                  style: RiveroTypography.financialMedium,
+                ),
+              ),
+              const SizedBox(height: RiveroSpacing.xs),
+              ...lines,
+            ],
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final cycle = CardCycle.of(
+      statementDay: card.statementDay,
+      paymentDueDay: card.paymentDueDay,
+      now: DateTime.now(),
+    );
+    final f = DateFormat('d MMM');
+    final b = bill;
+    final owes = card.balanceMinorUnits < 0 ? -card.balanceMinorUnits : 0;
+    final due = b?.due ?? owes;
+    Text small(String t, {Key? key, Color? color}) => Text(
+      t,
+      key: key,
+      style: RiveroTypography.bodySmall.copyWith(color: color),
+    );
+    final a = afford;
+    final dueLines = <Widget>[
+      if (cycle == null)
+        small('No billing dates set')
+      else if (due == 0)
+        small('Nothing due')
+      else if (b?.overdueSince != null)
+        small(
+          'Overdue since ${f.format(b!.overdueSince!)}',
+          color: RiveroColors.danger,
+        )
+      else
+        small(
+          'By ${f.format(cycle.lastDue)} · '
+          '${cycle.daysToDue == 0 ? 'today' : 'in ${cycle.daysToDue} days'}',
+        ),
+      if (due > 0 && a != null)
+        small(
+          '${payer?.name ?? 'Your accounts'} · '
+          '${a.canPay ? 'enough' : 'short ${money(a.shortBy)}'}',
+          key: const ValueKey('card-payer'),
+          color: a.canPay ? RiveroColors.success : RiveroColors.danger,
+        ),
+    ];
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _tile(const ValueKey('card-due'), 'Due now', due, dueLines),
+          if (cycle != null) ...[
+            const SizedBox(width: RiveroSpacing.md),
+            _tile(const ValueKey('card-cycle'), 'This cycle', b?.spent ?? 0, [
+              small(
+                '${f.format(cycle.lastStatement)} – '
+                '${f.format(cycle.nextStatement.subtract(const Duration(days: 1)))}',
+              ),
+              if ((b?.settledEarly ?? 0) > 0)
+                small(
+                  '${money(b!.settledEarly)} paid early',
+                  color: RiveroColors.success,
+                )
+              else
+                small(
+                  cycle.daysToStatement == 0
+                      ? 'Statement today'
+                      : '${cycle.daysToStatement} days to statement',
+                ),
+            ]),
+          ],
+        ],
       ),
     );
   }
 }
 
-class _StatementDialog extends StatefulWidget {
-  const _StatementDialog({required this.card, required this.due});
+/// What the card's own app says: owed in all, and the generated bill still
+/// to pay (see LedgerService.updateCard).
+class _UpdateCardDialog extends StatefulWidget {
+  const _UpdateCardDialog({
+    required this.card,
+    required this.outstanding,
+    required this.due,
+  });
 
   final PhysicalAccount card;
+  final int outstanding;
   final int due;
 
   @override
-  State<_StatementDialog> createState() => _StatementDialogState();
+  State<_UpdateCardDialog> createState() => _UpdateCardDialogState();
 }
 
-class _StatementDialogState extends State<_StatementDialog> {
-  late final _amount = TextEditingController(
-    text: widget.due % 100 == 0
-        ? '${widget.due ~/ 100}'
-        : '${widget.due ~/ 100}.${(widget.due % 100).toString().padLeft(2, '0')}',
+class _UpdateCardDialogState extends State<_UpdateCardDialog> {
+  late final _owed = TextEditingController(
+    text: _amountText(widget.outstanding),
   );
+  late final _due = TextEditingController(text: _amountText(widget.due));
 
   @override
   void dispose() {
-    _amount.dispose();
+    _owed.dispose();
+    _due.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final text = _amount.text.trim();
-    final value = parseAmountMinorUnits(text);
-    final ok = value > 0 || text == '0';
+    final owed = parseAmountMinorUnits(_owed.text.trim());
+    final due = parseAmountMinorUnits(_due.text.trim());
+    final error = due > owed ? 'More than the outstanding' : null;
     return AlertDialog(
-      title: const Text('Amount on your statement'),
+      title: Text(widget.card.name),
       content: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            "The total due on ${widget.card.name}'s latest statement. Fees, "
-            'interest or a payment Rivero did not see can make it differ; '
-            'the bill and what the card owes then follow it. Payments made '
-            'since the statement are taken off.',
-            style: RiveroTypography.bodySmall,
-          ),
-          const SizedBox(height: RiveroSpacing.field),
           TextField(
-            key: const ValueKey('statement-amount-field'),
-            controller: _amount,
+            key: const ValueKey('card-outstanding-field'),
+            controller: _owed,
             autofocus: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onChanged: (_) => setState(() {}),
             decoration: const InputDecoration(
-              labelText: 'Total due',
+              labelText: 'Outstanding',
               prefixText: '₹ ',
+            ),
+          ),
+          const SizedBox(height: RiveroSpacing.md),
+          TextField(
+            key: const ValueKey('card-due-field'),
+            controller: _due,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Due now',
+              prefixText: '₹ ',
+              errorText: error,
             ),
           ),
         ],
@@ -407,17 +557,20 @@ class _StatementDialogState extends State<_StatementDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          key: const ValueKey('statement-amount-save'),
-          onPressed: ok ? () => Navigator.pop(context, value) : null,
-          child: const Text('Use it'),
+          key: const ValueKey('card-update-save'),
+          onPressed: error == null
+              ? () => Navigator.pop(context, (outstanding: owed, due: due))
+              : null,
+          child: const Text('Update'),
         ),
       ],
     );
   }
 }
 
-/// The bill was paid: how, then record it (see LedgerService.payCardBill).
-Future<void> _markBillPaid(
+/// A payment to the card: the bill, part of it, or this cycle's spends
+/// settled early (see LedgerService.payCardBill).
+Future<void> _recordPayment(
   BuildContext context,
   WidgetRef ref,
   PhysicalAccount card,
@@ -430,7 +583,7 @@ Future<void> _markBillPaid(
       if (!a.isLiability && a.isActive) a,
   ];
   final bankIds = {for (final a in banks) a.id};
-  // Payments already recorded that could be this bill (captured or typed).
+  // Payments already recorded that could be this one (captured or typed).
   final recent = [
     for (final t
         in ref.read(allTransactionsStreamProvider).value ??
@@ -447,8 +600,13 @@ Future<void> _markBillPaid(
   ];
   final r = await showDialog<({int amount, String choice})>(
     context: context,
-    builder: (_) =>
-        _PayBillDialog(card: card, due: due, banks: banks, recent: recent),
+    builder: (_) => _PaymentDialog(
+      card: card,
+      due: due,
+      outstanding: -card.balanceMinorUnits,
+      banks: banks,
+      recent: recent,
+    ),
   );
   if (r == null) return;
   final (kind, id) = switch (r.choice.split(':')) {
@@ -464,37 +622,38 @@ Future<void> _markBillPaid(
         fromAccountId: kind == 'from' ? id : null,
       );
   if (context.mounted) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('${card.name} bill marked paid')));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('${card.name}: payment recorded')));
   }
 }
 
-class _PayBillDialog extends StatefulWidget {
-  const _PayBillDialog({
+class _PaymentDialog extends StatefulWidget {
+  const _PaymentDialog({
     required this.card,
     required this.due,
+    required this.outstanding,
     required this.banks,
     required this.recent,
   });
 
   final PhysicalAccount card;
   final int due;
+  final int outstanding;
   final List<PhysicalAccount> banks;
   final List<LedgerTransaction> recent;
 
   @override
-  State<_PayBillDialog> createState() => _PayBillDialogState();
+  State<_PaymentDialog> createState() => _PaymentDialogState();
 }
 
-class _PayBillDialogState extends State<_PayBillDialog> {
+class _PaymentDialogState extends State<_PaymentDialog> {
   late final _amount = TextEditingController(
-    text: widget.due % 100 == 0
-        ? '${widget.due ~/ 100}'
-        : '${widget.due ~/ 100}.${(widget.due % 100).toString().padLeft(2, '0')}',
+    text: _amountText(widget.due > 0 ? widget.due : widget.outstanding),
   );
 
-  /// `tx:ID` (a payment already recorded), `from:ID` (taken
-  /// out now) or 'none' (it already left; only the card drops).
+  /// `tx:ID` (a payment already recorded), `from:ID` (taken out now) or
+  /// 'none' (it already left; only the card drops).
   String? _choice;
 
   @override
@@ -506,6 +665,8 @@ class _PayBillDialogState extends State<_PayBillDialog> {
   @override
   Widget build(BuildContext context) {
     final value = parseAmountMinorUnits(_amount.text);
+    const money = CurrencyFormatter.format;
+    final tooMuch = value > widget.outstanding;
     final matches = [
       for (final t in widget.recent)
         if (-t.amountMinorUnits == value) t,
@@ -518,23 +679,44 @@ class _PayBillDialogState extends State<_PayBillDialog> {
         (
           'tx:${t.id}',
           'Already recorded: ${t.merchant}, '
-              '${DateFormat('d MMM').format(t.transactionTimestamp)}, from '
+              '${DateFormat('d MMM').format(t.transactionTimestamp)}, '
               '${widget.banks.firstWhere((b) => b.id == t.physicalAccountId).name}',
         ),
       for (final b in [?payer, ...widget.banks.where((b) => b != payer)])
-        ('from:${b.id}', 'Paid from ${b.name} now'),
-      ('none', 'It already left my account (only lower what the card owes)'),
+        ('from:${b.id}', 'From ${b.name} now'),
+      ('none', 'Already left my account'),
     ];
     final selected = choices.any((c) => c.$1 == _choice)
         ? _choice!
         : choices.first.$1;
+    void set(int v) => setState(() => _amount.text = _amountText(v));
     return AlertDialog(
-      title: Text('${widget.card.name} bill paid'),
+      title: const Text('Record payment'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Wrap(
+              spacing: RiveroSpacing.sm,
+              children: [
+                if (widget.due > 0)
+                  ChoiceChip(
+                    key: const ValueKey('pay-due'),
+                    label: Text('Due now ${money(widget.due)}'),
+                    selected: value == widget.due,
+                    onSelected: (_) => set(widget.due),
+                  ),
+                if (widget.outstanding > widget.due)
+                  ChoiceChip(
+                    key: const ValueKey('pay-all'),
+                    label: Text('All ${money(widget.outstanding)}'),
+                    selected: value == widget.outstanding,
+                    onSelected: (_) => set(widget.outstanding),
+                  ),
+              ],
+            ),
+            const SizedBox(height: RiveroSpacing.sm),
             TextField(
               key: const ValueKey('bill-paid-amount'),
               controller: _amount,
@@ -542,9 +724,12 @@ class _PayBillDialogState extends State<_PayBillDialog> {
                 decimal: true,
               ),
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Amount paid',
+              decoration: InputDecoration(
+                labelText: 'Amount',
                 prefixText: '₹ ',
+                errorText: tooMuch
+                    ? 'More than the card owes (${money(widget.outstanding)})'
+                    : null,
               ),
             ),
             const SizedBox(height: RiveroSpacing.md),
@@ -573,10 +758,10 @@ class _PayBillDialogState extends State<_PayBillDialog> {
         ),
         FilledButton(
           key: const ValueKey('bill-paid-save'),
-          onPressed: value > 0
+          onPressed: value > 0 && !tooMuch
               ? () => Navigator.pop(context, (amount: value, choice: selected))
               : null,
-          child: const Text('Mark paid'),
+          child: const Text('Record'),
         ),
       ],
     );
