@@ -47,12 +47,18 @@ class BentoTile extends StatelessWidget {
                 leading!,
                 const SizedBox(width: RiveroSpacing.xs),
               ],
+              // A big amount shrinks to fit; it is never cut off.
               Expanded(
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: RiveroTypography.displayMedium.copyWith(fontSize: 22),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    style: RiveroTypography.displayMedium.copyWith(
+                      fontSize: 22,
+                    ),
+                  ),
                 ),
               ),
             ],

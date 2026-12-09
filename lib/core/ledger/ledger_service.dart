@@ -3,7 +3,6 @@ import 'package:rivero/core/database/daos/accounts_dao.dart';
 import 'package:rivero/core/database/daos/settings_dao.dart';
 import 'package:rivero/core/database/database.dart';
 import 'package:rivero/core/domain/account_role.dart';
-import 'package:rivero/core/domain/card_cycle.dart';
 import 'package:rivero/core/domain/custom_account_types.dart';
 import 'package:rivero/core/domain/transaction_enums.dart';
 import 'package:rivero/core/ingestion/mandate_tracker.dart';
@@ -102,54 +101,36 @@ class LedgerService {
         return diff;
       });
 
-  /// The card's statement says [statementMinorUnits] is due (fees, interest
-  /// or payments Rivero missed made its own figure differ): what the card
-  /// owes becomes that statement, less what was paid on it since, plus what
-  /// was spent since (that goes on the next bill), recorded like a balance
-  /// update. The bill then is the statement less what was paid. A card
-  /// without statement and due days: the statement is all it owes.
-  Future<int> setStatementAmount(
-    String cardId,
-    int statementMinorUnits, {
+  /// What the card's own app or statement says: [outstandingMinorUnits]
+  /// owed in all, of which [dueNowMinorUnits] is the generated bill still to
+  /// pay; the rest was spent in the running cycle. Both replace Rivero's own
+  /// figures (a fee, interest or a payment it never saw).
+  Future<void> updateCard(
+    String cardId, {
+    required int outstandingMinorUnits,
+    required int dueNowMinorUnits,
     DateTime? now,
   }) => db.transaction(() async {
     final card = await db.accountsDao.getPhysicalAccountById(cardId);
     if (card == null || !card.isLiability) {
       throw ArgumentError.value(cardId, 'cardId', 'not a card');
     }
-    if (statementMinorUnits < 0 || statementMinorUnits > maxAmountMinorUnits) {
-      throw ArgumentError.value(statementMinorUnits, 'statementMinorUnits');
+    if (outstandingMinorUnits < 0 ||
+        outstandingMinorUnits > maxAmountMinorUnits) {
+      throw ArgumentError.value(outstandingMinorUnits, 'outstandingMinorUnits');
     }
-    final cycle = CardCycle.of(
-      statementDay: card.statementDay,
-      paymentDueDay: card.paymentDueDay,
-      now: now ?? DateTime.now(),
+    if (dueNowMinorUnits < 0 || dueNowMinorUnits > outstandingMinorUnits) {
+      throw ArgumentError.value(dueNowMinorUnits, 'dueNowMinorUnits');
+    }
+    await setBalance(cardId, -outstandingMinorUnits);
+    await (db.update(
+      db.physicalAccounts,
+    )..where((a) => a.id.equals(cardId))).write(
+      PhysicalAccountsCompanion(
+        unbilledMinorUnits: Value(outstandingMinorUnits - dueNowMinorUnits),
+        unbilledAsOf: Value(now ?? DateTime.now()),
+      ),
     );
-    var spent = 0;
-    var paid = 0;
-    if (cycle != null) {
-      final since =
-          await (db.select(db.transactions)..where(
-                (t) =>
-                    t.physicalAccountId.equals(cardId) &
-                    t.transactionTimestamp.isBiggerOrEqualValue(
-                      cycle.lastStatement,
-                    ),
-              ))
-              .get();
-      spent = spentThisCycle(card, since, cycle);
-      for (final t in since) {
-        if (t.amountMinorUnits > 0 &&
-            !historyOnly(t) &&
-            t.transactionType != TransactionType.balanceAdjustment &&
-            (t.transactionState == TransactionState.confirmed ||
-                t.transactionState == TransactionState.reconciled)) {
-          paid += t.amountMinorUnits;
-        }
-      }
-    }
-    final owed = statementMinorUnits - paid + spent;
-    return await setBalance(cardId, -owed);
   });
 
   /// Rows that only record history (statement imports) never touched a
@@ -469,8 +450,15 @@ class LedgerService {
     if (card == null || !card.isLiability) {
       throw ArgumentError.value(cardId, 'cardId', 'not a card');
     }
-    if (amountMinorUnits <= 0 || amountMinorUnits > maxAmountMinorUnits) {
-      throw ArgumentError.value(amountMinorUnits, 'amountMinorUnits');
+    // A bill, part of it, or this cycle's spends settled early; never more
+    // than the card owes.
+    final owes = card.balanceMinorUnits < 0 ? -card.balanceMinorUnits : 0;
+    if (amountMinorUnits <= 0 || amountMinorUnits > owes) {
+      throw ArgumentError.value(
+        amountMinorUnits,
+        'amountMinorUnits',
+        'more than the card owes',
+      );
     }
     final now = DateTime.now();
     var when = at ?? now;

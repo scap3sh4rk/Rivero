@@ -98,7 +98,14 @@ class AccountsScreen extends ConsumerWidget {
               ),
               child: Row(
                 children: [
-                  Text(g.label, style: RiveroTypography.titleMedium),
+                  Flexible(
+                    child: Text(
+                      g.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: RiveroTypography.titleMedium,
+                    ),
+                  ),
                   const SizedBox(width: RiveroSpacing.xs),
                   AnimatedRotation(
                     turns: folded ? -0.25 : 0,
@@ -130,7 +137,10 @@ class AccountsScreen extends ConsumerWidget {
                 money: money,
                 outstanding: cards.fold<int>(
                   0,
-                  (s, c) => s + (cardBills[c.id]?.owed ?? 0),
+                  (s, c) =>
+                      s +
+                      (cardBills[c.id]?.outstanding ??
+                          (c.balanceMinorUnits < 0 ? -c.balanceMinorUnits : 0)),
                 ),
                 nextDue:
                     [
@@ -462,21 +472,37 @@ class _AccountRow extends ConsumerWidget {
     Widget eye,
     String Function(int) money,
     CardSize size,
-  ) => Row(
-    children: [
-      badge,
-      const SizedBox(width: RiveroSpacing.md),
-      Expanded(child: _identity(lines: size == CardSize.compact ? 1 : 2)),
-      const SizedBox(width: RiveroSpacing.sm),
-      Text(
-        accountMoney(a, a.balanceMinorUnits, money),
-        key: ValueKey('balance-${a.id}'),
-        style: size == CardSize.compact
-            ? RiveroTypography.titleMedium
-            : RiveroTypography.financialMedium,
-      ),
-      eye,
-    ],
+  ) => LayoutBuilder(
+    builder: (context, c) => Row(
+      children: [
+        badge,
+        const SizedBox(width: RiveroSpacing.md),
+        Expanded(child: _identity(lines: size == CardSize.compact ? 1 : 2)),
+        const SizedBox(width: RiveroSpacing.sm),
+        // At most half the row: a big balance shrinks, the name keeps room.
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: c.maxWidth * 0.5),
+          child: _fit(
+            Text(
+              accountMoney(a, a.balanceMinorUnits, money),
+              key: ValueKey('balance-${a.id}'),
+              style: size == CardSize.compact
+                  ? RiveroTypography.titleMedium
+                  : RiveroTypography.financialMedium,
+            ),
+            right: true,
+          ),
+        ),
+        eye,
+      ],
+    ),
+  );
+
+  /// [text] shrunk to fit its space, never cut or overflowing.
+  static Widget _fit(Widget text, {bool right = false}) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: right ? Alignment.centerRight : Alignment.centerLeft,
+    child: text,
   );
 
   /// Large bank & cash cards: name and digits in full, a large balance, and
@@ -495,10 +521,12 @@ class _AccountRow extends ConsumerWidget {
         header,
         const SizedBox(height: RiveroSpacing.lg),
         Text('Balance', style: RiveroTypography.bodySmall),
-        Text(
-          accountMoney(a, a.balanceMinorUnits, money),
-          key: ValueKey('balance-${a.id}'),
-          style: RiveroTypography.financialLarge,
+        _fit(
+          Text(
+            accountMoney(a, a.balanceMinorUnits, money),
+            key: ValueKey('balance-${a.id}'),
+            style: RiveroTypography.financialLarge,
+          ),
         ),
         for (final n in notes)
           Padding(
@@ -535,28 +563,37 @@ class _AccountRow extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Deposited', style: RiveroTypography.bodySmall),
-                  Text(
-                    accountMoney(a, a.balanceMinorUnits, money),
-                    key: ValueKey('balance-${a.id}'),
-                    style: RiveroTypography.financialMedium,
-                  ),
-                ],
-              ),
-            ),
-            if (maturity != null && rate != null)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text('At maturity', style: RiveroTypography.bodySmall),
-                  Text(
-                    accountMoney(a, FixedDeposit.maturityValue(a), money),
-                    key: ValueKey('fd-maturity-${a.id}'),
-                    style: RiveroTypography.financialMedium.copyWith(
-                      color: RiveroColors.success,
+                  _fit(
+                    Text(
+                      accountMoney(a, a.balanceMinorUnits, money),
+                      key: ValueKey('balance-${a.id}'),
+                      style: RiveroTypography.financialMedium,
                     ),
                   ),
                 ],
               ),
+            ),
+            if (maturity != null && rate != null) ...[
+              const SizedBox(width: RiveroSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('At maturity', style: RiveroTypography.bodySmall),
+                    _fit(
+                      Text(
+                        accountMoney(a, FixedDeposit.maturityValue(a), money),
+                        key: ValueKey('fd-maturity-${a.id}'),
+                        style: RiveroTypography.financialMedium.copyWith(
+                          color: RiveroColors.success,
+                        ),
+                      ),
+                      right: true,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: RiveroSpacing.xs),
@@ -619,8 +656,8 @@ class _AccountRow extends ConsumerWidget {
     ];
   }
 
-  /// Billing cycle: days left until the statement, the due date, and whether
-  /// the money you hold covers the bill.
+  /// Billing cycle: how far through it, then due now and this cycle side by
+  /// side (amounts shrink to fit), then whether the bill can be paid.
   List<Widget> _cycleSection(int owed, String Function(int) money) {
     final cycle = CardCycle.of(
       statementDay: a.statementDay,
@@ -632,7 +669,7 @@ class _AccountRow extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.only(top: RiveroSpacing.sm),
           child: Text(
-            'Add the statement and due days to track the billing cycle',
+            'No billing dates set',
             key: ValueKey('no-cycle-${a.id}'),
             style: RiveroTypography.bodySmall,
           ),
@@ -640,7 +677,27 @@ class _AccountRow extends ConsumerWidget {
         ..._affordLine(owed, money),
       ];
     }
-    final due = DateFormat('d MMM').format(cycle.dueDate);
+    final f = DateFormat('d MMM');
+    final due = bill?.due ?? owed;
+    Widget stat(Key key, String label, int value, String sub, {Color? color}) =>
+        Expanded(
+          child: Column(
+            key: key,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: RiveroTypography.labelSmall),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(money(value), style: RiveroTypography.titleMedium),
+              ),
+              Text(
+                sub,
+                style: RiveroTypography.bodySmall.copyWith(color: color),
+              ),
+            ],
+          ),
+        );
     return [
       const SizedBox(height: RiveroSpacing.md),
       ClipRRect(
@@ -654,43 +711,39 @@ class _AccountRow extends ConsumerWidget {
         ),
       ),
       const SizedBox(height: RiveroSpacing.xs),
+      Text(
+        cycle.daysToStatement == 0
+            ? 'Statement today'
+            : '${cycle.daysToStatement} days to statement',
+        key: ValueKey('cycle-days-${a.id}'),
+        style: RiveroTypography.bodySmall,
+      ),
+      const SizedBox(height: RiveroSpacing.md),
       Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Text(
-              cycle.daysToStatement == 0
-                  ? 'Statement today'
-                  : '${cycle.daysToStatement} days left in this billing cycle',
-              key: ValueKey('cycle-days-${a.id}'),
-              style: RiveroTypography.bodySmall,
-            ),
-          ),
-          Text(
-            (bill?.due ?? owed) == 0
-                ? 'Nothing due · statement ${DateFormat('d MMM').format(cycle.nextStatement)}'
+          stat(
+            ValueKey('due-${a.id}'),
+            'Due now',
+            due,
+            due == 0
+                ? 'Nothing due'
                 : bill?.overdueSince != null
-                ? 'Pay ${money(bill!.due)} · overdue since '
-                      '${DateFormat('d MMM').format(bill!.overdueSince!)}'
-                : 'Pay ${money(bill?.due ?? owed)} by $due · '
-                      '${cycle.daysToDue == 0 ? 'today' : '${cycle.daysToDue} days'}',
-            key: ValueKey('due-${a.id}'),
-            style: RiveroTypography.bodySmall,
+                ? 'Overdue since ${f.format(bill!.overdueSince!)}'
+                : 'By ${f.format(cycle.lastDue)}',
+            color: bill?.overdueSince != null ? RiveroColors.danger : null,
+          ),
+          const SizedBox(width: RiveroSpacing.md),
+          stat(
+            ValueKey('this-cycle-${a.id}'),
+            'This cycle',
+            bill?.spent ?? 0,
+            '${f.format(cycle.lastStatement)} – '
+                '${f.format(cycle.nextStatement.subtract(const Duration(days: 1)))}',
           ),
         ],
       ),
       ..._affordLine(owed, money),
-      // Spent since the statement: not part of this bill.
-      if ((bill?.nextBill ?? 0) > 0)
-        Padding(
-          padding: const EdgeInsets.only(top: RiveroSpacing.xs),
-          child: Text(
-            '${money(bill!.nextBill)} spent since '
-            '${DateFormat('d MMM').format(cycle.lastStatement)} goes on the '
-            '${DateFormat('d MMM').format(cycle.nextStatement)} bill',
-            key: ValueKey('next-bill-${a.id}'),
-            style: RiveroTypography.bodySmall,
-          ),
-        ),
     ];
   }
 
@@ -715,11 +768,13 @@ class _AccountRow extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Outstanding', style: RiveroTypography.bodySmall),
-                  Text(
-                    money(u.usedMinorUnits),
-                    style: size == CardSize.large
-                        ? RiveroTypography.financialLarge
-                        : RiveroTypography.financialMedium,
+                  _fit(
+                    Text(
+                      money(u.usedMinorUnits),
+                      style: size == CardSize.large
+                          ? RiveroTypography.financialLarge
+                          : RiveroTypography.financialMedium,
+                    ),
                   ),
                 ],
               ),
@@ -867,7 +922,7 @@ class _CardsSummary extends StatelessWidget {
                   Text(
                     // Each card from its own paying account (see CardBills).
                     a.owed == 0
-                        ? 'No bill due now: it all goes on the next statements'
+                        ? 'Nothing due'
                         : a.canPay
                         ? '${money(a.owed)} due$when · you can pay it'
                         : '${money(a.owed)} due$when · short by '

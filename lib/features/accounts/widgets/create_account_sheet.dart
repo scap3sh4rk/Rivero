@@ -10,7 +10,6 @@ import 'package:rivero/core/domain/custom_account_types.dart';
 import 'package:rivero/core/providers/app_providers.dart';
 import 'package:rivero/core/storage/media_store.dart';
 import 'package:rivero/core/utils/amount_parser.dart';
-import 'package:rivero/core/utils/currency_formatter.dart';
 import 'package:rivero/design_system/rivero_tokens.dart';
 import 'package:rivero/design_system/widgets/bank_badge.dart';
 import 'package:rivero/design_system/widgets/color_swatch_picker.dart';
@@ -518,51 +517,28 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
           ),
         ],
       ),
-      Text(
-        error ??
-            'Already paid the last bill? Pick the due date of the coming '
-                'one. The cycle repeats every month.',
-        key: const ValueKey('cycle-hint'),
-        style: RiveroTypography.bodySmall.copyWith(
-          color: error == null ? null : RiveroColors.danger,
+      if (error != null)
+        Text(
+          error,
+          key: const ValueKey('cycle-error'),
+          style: RiveroTypography.bodySmall.copyWith(
+            color: RiveroColors.danger,
+          ),
         ),
-      ),
     ];
   }
 
-  /// Cards: which bill the outstanding belongs to. When the next payment is
-  /// for the bill already generated, asks how much of it is still to pay;
-  /// the rest goes on the next statement.
+  /// Cards whose next payment is for the bill already generated: how much
+  /// of what they owe is that bill (the rest was spent since).
   List<Widget> _outstandingSplit() {
-    if (_nextStatement == null || _nextDue == null || _cycleError != null) {
-      return const [];
-    }
+    if (!_paysLastBill || _cycleError != null) return const [];
     final f = DateFormat('d MMM');
-    const money = CurrencyFormatter.format;
     final balance = parseAmountMinorUnits(
       _balanceController.text.trim().replaceAll('-', ''),
     );
-    if (!_paysLastBill) {
-      return [
-        const SizedBox(height: RiveroSpacing.xs),
-        Text(
-          'Last bill paid: ${money(balance)} goes on the '
-          '${f.format(_nextStatement!)} statement, due '
-          '${f.format(_nextDue!)}.',
-          key: const ValueKey('outstanding-split'),
-          style: RiveroTypography.bodySmall,
-        ),
-      ];
-    }
-    final t = _billLeftController.text.trim();
-    final bill = t.isEmpty ? balance : parseAmountMinorUnits(t);
-    final rest = balance - (bill > balance ? balance : bill);
     return [
       const SizedBox(height: RiveroSpacing.md),
-      Text(
-        'Still to pay on the ${f.format(_lastStatement!)} bill (₹)',
-        style: RiveroTypography.labelSmall,
-      ),
+      Text('Due now (₹)', style: RiveroTypography.labelSmall),
       const SizedBox(height: RiveroSpacing.xs),
       TextFormField(
         key: const ValueKey('bill-left'),
@@ -572,20 +548,13 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
         decoration: InputDecoration(
           prefixText: '₹ ',
           hintText: _rupees(balance),
-          helperText: 'Due ${f.format(_nextDue!)}. Empty = all of it.',
+          helperText: 'By ${f.format(_nextDue!)}',
         ),
         validator: (v) {
           final b = parseAmountMinorUnits((v ?? '').trim());
-          return b > balance ? 'More than the card owes' : null;
+          return b > balance ? 'More than the outstanding' : null;
         },
         onChanged: (_) => setState(() {}),
-      ),
-      const SizedBox(height: RiveroSpacing.xs),
-      Text(
-        '${money(rest)} spent since goes on the '
-        '${f.format(_nextStatement!)} statement.',
-        key: const ValueKey('outstanding-split'),
-        style: RiveroTypography.bodySmall,
       ),
     ];
   }
@@ -933,13 +902,6 @@ class _CreateAccountSheetState extends ConsumerState<CreateAccountSheet> {
                       ],
                       onChanged: (v) =>
                           setState(() => _billsFrom = v.isEmpty ? null : v),
-                    ),
-                    const SizedBox(height: RiveroSpacing.xs),
-                    Text(
-                      'Keep card money in its own account? Pick it: what it '
-                      'holds is set aside for the bill, so Safe to spend only '
-                      'counts the rest.',
-                      style: RiveroTypography.bodySmall,
                     ),
                     const SizedBox(height: RiveroSpacing.md),
                     Text(

@@ -108,34 +108,39 @@ class CardCycle {
   }
 }
 
-/// A card's bill: what its last statement still asks you to pay, and what
-/// was spent since (it goes on the next statement).
+/// A card's money, the same way everywhere. With a statement on the 21st
+/// and payment due on the 5th: what is spent from 21 Nov to 20 Dec is billed
+/// on 21 Dec and due on 5 Jan.
+/// * [outstanding]: everything the card owes now (the balance, the truth).
+/// * [spent]: spends in the current cycle, before any payment.
+/// * [due]: the generated bill still to pay: what is owed beyond this
+///   cycle's spends. Payments and refunds lower it first, as banks apply
+///   them. A bill left unpaid when the next statement comes is part of that
+///   statement, as on the bank's own.
+/// * [unbilled]: what the coming statement will ask (the rest). A payment
+///   while nothing is due settles it early.
 class CardBill {
   const CardBill({
     required this.due,
-    required this.nextBill,
+    required this.unbilled,
+    required this.spent,
     this.overdueSince,
   });
 
-  /// To pay by the due date (paise, >= 0). Payments and refunds made since
-  /// the statement lower it.
   final int due;
+  final int unbilled;
+  final int spent;
 
-  /// Spent on the card from the statement day on (paise, >= 0).
-  final int nextBill;
-
-  /// Everything the card owes: this bill and what goes on the next one.
-  int get owed => due + nextBill;
-
-  /// The due date that passed with this bill unpaid; null when not overdue.
-  /// An unpaid bill stays due (and overdue) until it is paid: it never moves
-  /// to the next month's deadline.
+  /// The due date that passed with [due] unpaid; null when not overdue.
   final DateTime? overdueSince;
 
-  /// Every card's bill, by card id, in the home currency. Everything the card
-  /// owes minus what was spent on it since its last statement. A card
-  /// without statement and due days: everything it owes. Only entries that
-  /// count (accepted, not history imports, not balance updates) are used.
+  int get outstanding => due + unbilled;
+
+  /// Paid towards this cycle's spends before they were billed.
+  int get settledEarly => spent > unbilled ? spent - unbilled : 0;
+
+  /// Every card's bill, by card id, in the home currency. A card without
+  /// statement and due days: everything it owes is due.
   static Map<String, CardBill> of({
     required List<PhysicalAccount> accounts,
     required List<LedgerTransaction> transactions,
@@ -162,7 +167,8 @@ class CardBill {
       final today = DateTime(now.year, now.month, now.day);
       out[c.id] = CardBill(
         due: due,
-        nextBill: owed - due,
+        unbilled: owed - due,
+        spent: spent,
         overdueSince: cycle != null && due > 0 && today.isAfter(cycle.lastDue)
             ? cycle.lastDue
             : null,
@@ -172,11 +178,19 @@ class CardBill {
   }
 }
 
+/// Whether [t] is a spend that counts on a card's bill: accepted, not a
+/// history import, not a balance update.
+bool _countsAsSpend(LedgerTransaction t) =>
+    t.amountMinorUnits < 0 &&
+    t.transactionType != TransactionType.balanceAdjustment &&
+    !LedgerService.historyOnly(t) &&
+    (t.transactionState == TransactionState.confirmed ||
+        t.transactionState == TransactionState.reconciled);
+
 /// Spent on [card] in its current cycle (from [cycle]'s statement on), in
-/// the card's currency. When the user set the card up during this cycle,
-/// what they said was spent in it then, plus spends recorded after;
-/// otherwise every spend since the statement. Only entries that count
-/// (accepted, not history imports, not balance updates) are used.
+/// the card's currency. When the user said, during this cycle, how much of
+/// what the card owed was spent in it: that, plus spends recorded after;
+/// otherwise every spend since the statement.
 int spentThisCycle(
   PhysicalAccount card,
   Iterable<LedgerTransaction> transactions,
@@ -187,11 +201,7 @@ int spentThisCycle(
   var spent = told ? (card.unbilledMinorUnits ?? 0) : 0;
   for (final t in transactions) {
     if (t.physicalAccountId != card.id ||
-        t.amountMinorUnits >= 0 ||
-        t.transactionType == TransactionType.balanceAdjustment ||
-        LedgerService.historyOnly(t) ||
-        (t.transactionState != TransactionState.confirmed &&
-            t.transactionState != TransactionState.reconciled) ||
+        !_countsAsSpend(t) ||
         // Spends up to the moment the user said are inside what they said.
         (told
             ? !t.transactionTimestamp.isAfter(asOf)
@@ -201,6 +211,49 @@ int spentThisCycle(
     spent -= t.amountMinorUnits;
   }
   return spent;
+}
+
+/// One billing cycle: spends from `start` up to (not including) `end` are
+/// billed on `end`.
+typedef CycleWindow = ({DateTime start, DateTime end});
+
+/// The current cycle and the [count] − 1 before it, newest first.
+List<CycleWindow> cycleWindows(CardCycle cycle, int count) {
+  final out = <CycleWindow>[];
+  var end = cycle.nextStatement;
+  var start = cycle.lastStatement;
+  final day = cycle.lastStatement.day > cycle.nextStatement.day
+      ? cycle.lastStatement.day
+      : cycle.nextStatement.day;
+  for (var i = 0; i < count; i++) {
+    out.add((start: start, end: end));
+    end = start;
+    start = CardCycle._inMonth(start, -1, day);
+  }
+  return out;
+}
+
+/// The window [when] falls in, from [windows]; null when older.
+CycleWindow? windowOf(List<CycleWindow> windows, DateTime when) {
+  for (final w in windows) {
+    if (!when.isBefore(w.start) && when.isBefore(w.end)) return w;
+  }
+  return null;
+}
+
+/// What was spent on [card] in each window (gross, before payments).
+Map<CycleWindow, int> spendsByCycle(
+  PhysicalAccount card,
+  Iterable<LedgerTransaction> transactions,
+  List<CycleWindow> windows,
+) {
+  final out = {for (final w in windows) w: 0};
+  for (final t in transactions) {
+    if (t.physicalAccountId != card.id || !_countsAsSpend(t)) continue;
+    final w = windowOf(windows, t.transactionTimestamp);
+    if (w != null) out[w] = out[w]! - t.amountMinorUnits;
+  }
+  return out;
 }
 
 /// Whether the money you hold covers what cards need next.

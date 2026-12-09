@@ -96,7 +96,7 @@ class HomeShortcuts extends ConsumerWidget {
               a.balanceMinorUnits < 0,
         )
         .toList();
-    // What the cards' last statements ask for (spends since go on the next).
+    // The bills due now (generated and still unpaid).
     final cardBills = ref.watch(cardBillsProvider);
     final cardOwed = cards.fold<int>(
       0,
@@ -109,7 +109,7 @@ class HomeShortcuts extends ConsumerWidget {
             statementDay: c.statementDay,
             paymentDueDay: c.paymentDueDay,
             now: DateTime.now(),
-          )?.dueDate,
+          )?.lastDue,
     ]..sort();
     final youOwe = DuesService.totalYouOwe(dues);
     final youOwePeople = {
@@ -174,10 +174,10 @@ class HomeShortcuts extends ConsumerWidget {
         label: 'CARD BILLS',
         value: money(cardOwed),
         caption: cardOwed == 0
-            ? 'Nothing to settle'
+            ? 'Nothing due'
             : dueDates.isEmpty
             ? '${cards.length} cards'
-            : 'Next due ${DateFormat('d MMM').format(dueDates.first)}',
+            : 'Due ${DateFormat('d MMM').format(dueDates.first)}',
         onTap: () => tab(owedTab),
       ),
       HomeWidget.youOwe => BentoTile(

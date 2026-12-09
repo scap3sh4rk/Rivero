@@ -120,26 +120,37 @@ class BillsAndCommitments extends ConsumerWidget {
         padding: const EdgeInsets.only(bottom: RiveroSpacing.sm),
         child: RiveroCard(
           onTap: onTap,
-          child: Row(
-            children: [
-              leading,
-              const SizedBox(width: RiveroSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: RiveroTypography.bodyLarge),
-                    Text(
-                      sub,
-                      style: RiveroTypography.bodySmall.copyWith(
-                        color: subColor,
+          child: LayoutBuilder(
+            builder: (context, c) => Row(
+              children: [
+                leading,
+                const SizedBox(width: RiveroSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: RiveroTypography.bodyLarge),
+                      Text(
+                        sub,
+                        style: RiveroTypography.bodySmall.copyWith(
+                          color: subColor,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Text(amount, style: RiveroTypography.titleMedium),
-            ],
+                const SizedBox(width: RiveroSpacing.sm),
+                // At most half the row: a big amount shrinks, never overflows.
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: c.maxWidth * 0.45),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(amount, style: RiveroTypography.titleMedium),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -176,8 +187,8 @@ class BillsAndCommitments extends ConsumerWidget {
             total: 'Owe ${money(cardsOwed)}',
             key: const ValueKey('cards-owed-total'),
           ),
-        // Each card: what is left to settle, by when, and from which
-        // account (enough there, or short by how much). Nothing else.
+        // Each card: the bill due now, by when, and whether its account
+        // covers it.
         for (final c in cards)
           () {
             final cc = CardCycle.of(
@@ -187,23 +198,16 @@ class BillsAndCommitments extends ConsumerWidget {
             );
             final bill = cardBills[c.id];
             final owed = bill?.due ?? owedOn(c);
-            final next = bill?.nextBill ?? 0;
             final status = owed == 0 ? null : billStatus(bills, c, money);
             final f = DateFormat('d MMM');
-            final when = cc == null
-                ? (owed == 0
-                      ? 'Nothing to settle'
-                      : 'Set the statement and due days on the card')
-                : owed == 0
-                ? 'Nothing due from the ${f.format(cc.lastStatement)} statement'
+            final when = owed == 0
+                ? 'Nothing due'
+                : cc == null
+                ? 'No billing dates set'
                 : bill?.overdueSince != null
-                ? 'Overdue since ${f.format(bill!.overdueSince!)} · pay now'
-                : 'Settle by ${f.format(cc.dueDate)} · '
+                ? 'Overdue since ${f.format(bill!.overdueSince!)}'
+                : 'Due ${f.format(cc.lastDue)} · '
                       '${cc.daysToDue == 0 ? 'today' : 'in ${cc.daysToDue} days'}';
-            final nextLine = cc == null || next == 0
-                ? null
-                : '${money(next)} spent since ${f.format(cc.lastStatement)} '
-                      'goes on the ${f.format(cc.nextStatement)} statement';
             return line(
               BankBadge(
                 name: c.institution,
@@ -212,7 +216,7 @@ class BillsAndCommitments extends ConsumerWidget {
                 circle: true,
               ),
               c.name,
-              [when, ?status?.text, ?nextLine].join('\n'),
+              [when, ?status?.text].join('\n'),
               money(owed),
               subColor:
                   bill?.overdueSince != null || (status != null && !status.ok)

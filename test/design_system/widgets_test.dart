@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rivero/core/domain/account_role.dart';
+import 'package:rivero/design_system/widgets/bento_tile.dart';
 import 'package:rivero/design_system/widgets/financial_amount_text.dart';
 import 'package:rivero/design_system/widgets/rivero_button.dart';
 import 'package:rivero/design_system/widgets/rivero_card.dart';
@@ -58,5 +59,26 @@ void main() {
 
       expect(find.text('₹48,250.00'), findsOneWidget);
     });
+  });
+
+  testWidgets('BentoTile: a big amount shrinks to fit, never cut off', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 150,
+              child: BentoTile(label: 'CARD BILLS', value: '₹12,34,56,789.00'),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    final text = tester.widget<Text>(find.text('₹12,34,56,789.00'));
+    expect(text.overflow, isNot(TextOverflow.ellipsis));
+    expect(find.byType(FittedBox), findsOneWidget);
   });
 }
