@@ -199,7 +199,14 @@ void main() {
       // Billing cycle: days left, due date, and whether you can pay it.
       expect(find.byKey(const ValueKey('cycle-days-acc-cc')), findsOneWidget);
       expect(find.byKey(const ValueKey('due-acc-cc')), findsOneWidget);
-      expect(find.byKey(const ValueKey('afford-acc-cc')), findsOneWidget);
+      // The paying-account box: ticked or not, and + spare / − short.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('afford-acc-cc')),
+          matching: find.textContaining(RegExp('^[+\u2212]₹')),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('cards-summary')), findsOneWidget);
       expect(find.textContaining('Limit'), findsOneWidget);
       // Which bank each account is with is shown.

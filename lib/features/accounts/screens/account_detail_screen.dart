@@ -16,6 +16,7 @@ import 'package:rivero/design_system/widgets/balance_mask.dart';
 import 'package:rivero/design_system/widgets/bank_badge.dart';
 import 'package:rivero/design_system/widgets/rivero_app_bar.dart';
 import 'package:rivero/design_system/widgets/rivero_card.dart';
+import 'package:rivero/features/accounts/widgets/bill_status.dart';
 import 'package:rivero/features/accounts/widgets/create_account_sheet.dart';
 import 'package:rivero/features/settings/screens/categories_screen.dart';
 import 'package:rivero/features/transactions/widgets/activity_row.dart';
@@ -116,6 +117,7 @@ class AccountDetailScreen extends ConsumerWidget {
         : CardBills.of(
             ref.watch(exchangeRatesProvider).inHome(all),
             due: ref.watch(cardBillsProvider),
+            next: true,
           ).byCard[account.id];
     if (account == null) {
       // Removed (or still loading): nothing to show.
@@ -242,10 +244,17 @@ class AccountDetailScreen extends ConsumerWidget {
             _CardTiles(
               card: account,
               bill: ref.watch(cardBillsProvider)[account.id],
-              afford: afford,
-              payer: payer,
               money: money,
             ),
+            if (afford != null && account.balanceMinorUnits < 0) ...[
+              const SizedBox(height: RiveroSpacing.md),
+              PayerBox(
+                key: const ValueKey('card-payer'),
+                afford: afford,
+                payer: payer,
+                money: money,
+              ),
+            ],
             if (account.balanceMinorUnits < 0) ...[
               const SizedBox(height: RiveroSpacing.md),
               SizedBox(
@@ -380,15 +389,11 @@ class _CardTiles extends StatelessWidget {
   const _CardTiles({
     required this.card,
     required this.bill,
-    required this.afford,
-    required this.payer,
     required this.money,
   });
 
   final PhysicalAccount card;
   final CardBill? bill;
-  final CardAffordability? afford;
-  final PhysicalAccount? payer;
   final String Function(int) money;
 
   Widget _tile(Key key, String label, int value, List<Widget> lines) =>
@@ -431,7 +436,6 @@ class _CardTiles extends StatelessWidget {
       key: key,
       style: RiveroTypography.bodySmall.copyWith(color: color),
     );
-    final a = afford;
     final dueLines = <Widget>[
       if (cycle == null)
         small('No billing dates set')
@@ -446,13 +450,6 @@ class _CardTiles extends StatelessWidget {
         small(
           'By ${f.format(cycle.lastDue)} · '
           '${cycle.daysToDue == 0 ? 'today' : 'in ${cycle.daysToDue} days'}',
-        ),
-      if (due > 0 && a != null)
-        small(
-          '${payer?.name ?? 'Your accounts'} · '
-          '${a.canPay ? 'enough' : 'short ${money(a.shortBy)}'}',
-          key: const ValueKey('card-payer'),
-          color: a.canPay ? RiveroColors.success : RiveroColors.danger,
         ),
     ];
     return IntrinsicHeight(
