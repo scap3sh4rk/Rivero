@@ -156,6 +156,25 @@ void main() {
       expect(b.sharing['x']!.map((c) => c.id), ['x', 'y']);
     });
 
+    test('next: with nothing due, a card is judged on its coming bill', () {
+      final accounts = [
+        acc('hdfc', 400000),
+        acc('card', -500000, card: true, paidFrom: 'hdfc'),
+      ];
+      // Last bill paid; ₹5,000 spent this cycle.
+      const paid = {'card': CardBill(due: 0, unbilled: 500000, spent: 500000)};
+      final now = CardBills.of(accounts, due: paid);
+      final next = CardBills.of(accounts, due: paid, next: true);
+      expect(now.byCard['card']!.owed, 0);
+      expect(next.byCard['card']!.owed, 500000);
+      expect(next.byCard['card']!.margin, -100000);
+      // A bill due now is still what counts.
+      const due = {'card': CardBill(due: 300000, unbilled: 200000, spent: 0)};
+      final b = CardBills.of(accounts, due: due, next: true);
+      expect(b.byCard['card']!.owed, 300000);
+      expect(b.byCard['card']!.margin, 100000);
+    });
+
     test('loans are not bills', () {
       final b = CardBills.of([
         acc('bank', 100000),

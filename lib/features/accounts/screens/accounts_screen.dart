@@ -53,6 +53,9 @@ class AccountsScreen extends ConsumerWidget {
     // go on the next one).
     final cardBills = ref.watch(cardBillsProvider);
     final bills = CardBills.of(home, due: cardBills);
+    // Each card's box: its paying account against due now, or the coming
+    // bill once nothing is due.
+    final boxBills = CardBills.of(home, due: cardBills, next: true);
     final groups = {
       for (final g in AccountGroup.values)
         g: [
@@ -175,7 +178,7 @@ class AccountsScreen extends ConsumerWidget {
                     index: i,
                     child: _AccountRow(
                       group[i],
-                      bills: bills,
+                      bills: boxBills,
                       bill: cardBills[group[i].id],
                       paysFor: [
                         for (final e in bills.payerOf.entries)
@@ -636,22 +639,17 @@ class _AccountRow extends ConsumerWidget {
     ],
   );
 
-  /// Just whether the bill can be paid (compact cards).
+  /// The paying account against the bill: a small box (see [PayerBox]).
   List<Widget> _affordLine(int owed, String Function(int) money) {
-    final status = bills == null || (bill?.due ?? owed) == 0
-        ? null
-        : billStatus(bills!, a, money);
-    if (status == null) return const [];
+    final afford = owed == 0 ? null : bills?.byCard[a.id];
+    if (afford == null) return const [];
     return [
-      Padding(
-        padding: const EdgeInsets.only(top: RiveroSpacing.sm),
-        child: Text(
-          status.text,
-          key: ValueKey('afford-${a.id}'),
-          style: RiveroTypography.labelLarge.copyWith(
-            color: status.ok ? RiveroColors.success : RiveroColors.danger,
-          ),
-        ),
+      const SizedBox(height: RiveroSpacing.sm),
+      PayerBox(
+        key: ValueKey('afford-${a.id}'),
+        afford: afford,
+        payer: bills!.payerOf[a.id],
+        money: money,
       ),
     ];
   }

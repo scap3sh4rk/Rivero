@@ -273,6 +273,9 @@ class CardAffordability {
 
   /// What is left after paying.
   int get leftAfter => canPay ? available - owed : 0;
+
+  /// Held minus owed: + spare, − short.
+  int get margin => available - owed;
 }
 
 /// Whether each card's bill can be paid, the same way everywhere (Accounts,
@@ -290,13 +293,19 @@ class CardBills {
   CardBills._(this.byCard, this.payerOf, this.all, this.sharing);
 
   /// [due]: what each card has to pay now (see [CardBill]); without it,
-  /// everything the card owes.
+  /// everything the card owes. [next]: a card with nothing due is judged
+  /// on its coming bill (this cycle's spends) instead of 0.
   factory CardBills.of(
     List<PhysicalAccount> accounts, {
     Map<String, CardBill>? due,
+    bool next = false,
   }) {
-    int owedOn(PhysicalAccount a) =>
-        due?[a.id]?.due ?? (a.balanceMinorUnits < 0 ? -a.balanceMinorUnits : 0);
+    int owedOn(PhysicalAccount a) {
+      final b = due?[a.id];
+      if (b == null) return a.balanceMinorUnits < 0 ? -a.balanceMinorUnits : 0;
+      return next && b.due == 0 ? b.outstanding : b.due;
+    }
+
     final banks = {
       for (final a in accounts)
         if (!a.isLiability && a.isActive && a.canPayCardBills) a.id: a,
